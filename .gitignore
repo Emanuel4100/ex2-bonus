@@ -7,3 +7,4 @@ part_b/visualize_sorts
 part_b/visualize_sorts_buggy
 build/
 node_modules/
+part_b/visualize_sorts_asan

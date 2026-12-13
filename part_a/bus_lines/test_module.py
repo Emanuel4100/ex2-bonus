@@ -3,7 +3,11 @@
 Expected results are computed in Python independently of the C code, so the
 tests check the C functions instead of comparing C with itself.
 """
+import ctypes
+import pathlib
 import random
+import subprocess
+import sys
 from collections import Counter
 
 import pytest
@@ -184,10 +188,78 @@ def test_c_is_equal_ignores_duplicates_known_limitation():
 def test_run_c_tests_prints_8_passed(capfd):
     assert bus_lines.run_c_tests(SAMPLE)
     out = capfd.readouterr().out.splitlines()
-    assert len(out) == 8
-    assert all(" PASSED: " in line for line in out)
-    assert out[0] == "TEST 1 PASSED: Sorted by distance"
-    assert out[7] == "TEST 8 PASSED: Same lines after sorting by name"
+    expected = []
+    for number, field in ((1, "distance"), (3, "duration"), (5, "frequency"), (7, "name")):
+        expected += [f"TEST {number} PASSED: Sorted by {field}",
+                     f"TEST {number + 1} PASSED: Same lines after sorting by {field}"]
+    assert out == expected
+
+
+# The tests below were added after mutation testing (tools/mutate.py in the project
+# root): each one catches a small change to the C code that every other test missed.
+
+def _c_array(lines):
+    arr = bus_lines._to_c_array(lines)
+    return arr, bus_lines._ptr(arr, 0), bus_lines._ptr(arr, len(arr) - 1)
+
+
+def test_report_test_pair_prints_both_failures(capfd):
+    # run_tests can only fail if a sort is broken, so its FAILED lines are tested directly.
+    report = bus_lines._lib.report_test_pair
+    report.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_char_p, bus_lines.BusLinePtr, bus_lines.BusLinePtr,
+                       ctypes.c_int]
+    report.restype = None
+    lines, start, _ = _c_array(SAMPLE)
+    renamed, other, _ = _c_array([SAMPLE[0]._replace(name="zzz")] + SAMPLE[1:])
+    bus_lines._call_printing_c(report, 3, 0, b"duration", start, other, len(SAMPLE))
+    bus_lines._call_printing_c(report, 5, 1, b"frequency", start, start, len(SAMPLE))
+    assert capfd.readouterr().out.splitlines() == [
+        "TEST 3 FAILED: Not sorted by duration",
+        "TEST 4 FAILED: Lines changed after sorting by duration",
+        "TEST 5 PASSED: Sorted by frequency",
+        "TEST 6 PASSED: Same lines after sorting by frequency",
+    ]
+
+
+def test_run_tests_sorts_the_whole_array(capfd):
+    # The self-test must cover every line: its last sort (by name) leaves the caller's
+    # array sorted, with all the lines still in it.
+    lines = random_lines(random.Random(5), 30)
+    arr, start, _ = _c_array(lines)
+    assert bus_lines._call_printing_c(bus_lines._c_run_tests, start, len(lines))
+    capfd.readouterr()
+    assert bus_lines._from_c_array(arr) == sorted(lines, key=KEY["name"])
+
+
+def test_c_is_sorted_by_name_edge_cases():
+    a, b = Line("a", 1, 10, 1), Line("b", 1, 10, 1)
+    assert bus_lines.is_sorted([a, a], "name")          # equal names are in order
+    assert not bus_lines.is_sorted([b, a], "name")      # strcmp("b", "a") is exactly 1
+
+
+def test_c_is_equal_when_the_sorted_array_is_longer():
+    assert not bus_lines.is_equal(SAMPLE, SAMPLE[:-1])
+
+
+def test_partition_of_an_empty_range_changes_nothing():
+    # start > end: bus_quick_sort never asks for this, but partition must not swap anything.
+    arr, start, _ = _c_array(SAMPLE)
+    second = bus_lines._ptr(arr, 1)
+    result = bus_lines._c_partition(second, start, SortType.DURATION)
+    assert ctypes.addressof(result.contents) == ctypes.addressof(second.contents)
+    assert bus_lines._from_c_array(arr) == SAMPLE
+
+
+@pytest.mark.skipif(open("/proc/sys/vm/overcommit_memory").read().strip() == "1",
+                    reason="with overcommit_memory=1 a huge malloc does not fail")
+def test_run_tests_reports_a_failed_malloc():
+    # INT_MAX lines need about 77 GB, so the malloc inside run_tests fails and it must
+    # return false before touching anything. In a child process, in case it crashes.
+    code = ("import bus_lines; arr = bus_lines._to_c_array(" + repr([tuple(x) for x in SAMPLE]) + "); "
+            "print(bus_lines._c_run_tests(bus_lines._ptr(arr, 0), 2**31 - 1))")
+    run = subprocess.run([sys.executable, "-c", code], cwd=pathlib.Path(__file__).parent,
+                         capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0 and run.stdout.strip() == "False", run.stderr
 
 
 # ---------------------------------------------------------------------------

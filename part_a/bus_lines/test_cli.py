@@ -99,3 +99,13 @@ def test_large_random_input():
     stdin = (f"{len(rows)}\n" + "\n".join(rows) + "\n").encode()
     for mode in MODES:
         assert_same([mode], stdin)
+
+
+@pytest.mark.skipif(open("/proc/sys/vm/overcommit_memory").read().strip() == "1",
+                    reason="with overcommit_memory=1 a huge malloc does not fail")
+def test_c_program_stops_when_malloc_fails():
+    # INT_MAX lines need about 77 GB: malloc fails and the program must stop cleanly,
+    # not write the line it reads next into a NULL array. (Found by mutation testing.)
+    c = run(C_PROGRAM, ["distance"], b"2147483647\nab,1,10,1\n")
+    assert c.returncode == 1
+    assert c.stdout == b"Enter number of lines. Then enter\n"
