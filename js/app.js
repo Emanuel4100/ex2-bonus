@@ -1,5 +1,5 @@
 // huji-bus app: UI, the 2D laser scene (PixiJS) and the flow of one search.
-import { loadSorter, planQuickSort, SortType } from './engine.js';
+import { loadSorter, planQuickSort, measureQuickSort, expectedComparisons, SortType } from './engine.js';
 import { routeOptions } from './schedule.js';
 import { RouteSearch, sameRoutes } from './routes.js';
 
@@ -39,7 +39,7 @@ const LITE = matchMedia('(max-width: 900px), (pointer: coarse)').matches;
 let DATA = null, SORTER = null, SEARCH = null;
 const addr = (i) => '0x' + (SORTER ? SORTER.address(i) : 0x1000 + i * 36).toString(16).toUpperCase();
 
-const st = { from: 'givat', to: 'scopus', day: null, custom: null, running: false, skip: false, speed: 3, items: [], cmp: 0, swp: 0, verified: null, searchOk: null };
+const st = { from: 'givat', to: 'scopus', day: null, custom: null, running: false, skip: false, speed: 3, items: [], cmp: 0, swp: 0, verified: null, searchOk: null, work: null };
 
 /* ---------- laser sounds, synthesized with Web Audio ---------- */
 /* ---------- laser sounds, synthesized with Web Audio ---------- */
@@ -194,6 +194,22 @@ function renderDrawer() {
   const found = st.searchOk === null ? '' : st.searchOk ? 'חיפוש המסלולים ב-C תאם לגרסת ה-JavaScript. ' : 'נמצא הבדל בין החיפוש ב-C לגרסת ה-JavaScript! ';
   $('verify').textContent = found + (st.verified === null ? 'עוד לא רץ מיון.' : st.verified ? 'כל partition וכל המיון הסופי תואמים בדיוק לקוד ה-C.' : 'נמצא הבדל בין האנימציה לקוד ה-C!');
   $('verify').className = 'vf ' + (st.verified === false || st.searchOk === false ? 'bad' : '');
+  renderWork();
+}
+function renderWork() {
+  const w = st.work;
+  if (!w) { $('work').innerHTML = '<p>יופיע אחרי שתלחצו על המיון.</p>'; return; }
+  const n = w.ours.n, worst = { comparisons: n * (n - 1) / 2, depth: Math.max(0, n - 1) };
+  const rows = [
+    ['הסדר שעל הלוח (לפי קו)', w.ours, 'var(--mint)'],
+    ['לפי שעת יציאה', w.byDep, 'var(--cyan)'],
+    ['מערך שכבר ממוין', w.sorted, 'var(--blue)'],
+    ['המקרה הגרוע, <bdi dir="ltr">n(n−1)/2</bdi>', worst, 'var(--mag)']
+  ];
+  const max = Math.max(1, worst.comparisons);
+  $('work').innerHTML = rows.map(([label, m, color]) => `<div class="wk"><span>${label}</span>` +
+    `<b>${m.comparisons} השוואות · עומק ${m.depth}</b><i style="width:${(100 * m.comparisons / max).toFixed(1)}%;background:${color}"></i></div>`).join('') +
+    `<p class="wn"><bdi dir="ltr">n = ${n}</bdi>. בסדר אקראי יוצאות בממוצע ${expectedComparisons(n).toFixed(0)} השוואות. כשיש זמנים שווים, גם מערך ממוין מתפצל קצת, ולכן הוא לא תמיד מגיע למקרה הגרוע.</p>`;
 }
 function setDrawer(open) {
   $('drawer').classList.toggle('open', open);
@@ -558,6 +574,7 @@ function refresh() {
   if (st.running) return;
   st.items = candidates();
   st.verified = null;
+  st.work = null;
   Object.assign(view, { s: 0, e: Math.max(0, st.items.length - 1), low: null, curr: null, pivot: null, line: -1, fixed: new Set() });
   renderChips(); renderBoard(false); renderAnswer(false); renderWinCard(false); renderDrawer(); tick();
   $('cnt').textContent = '';
@@ -574,7 +591,12 @@ async function run() {
   st.running = true; st.skip = false; st.cmp = 0; st.swp = 0;
   $('go').disabled = true;
   if (matchMedia('(max-width: 900px)').matches) document.querySelector('.stage').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+  // The same routes in three orders, sorted by the C code: the order on the board,
+  // by departure time, and already sorted (the worst case of a last-element pivot).
+  const byDep = st.items.slice().sort((a, b) => a.dep - b.dep);
+  const work = { ours: measureQuickSort(st.items, SORTER), byDep: measureQuickSort(byDep, SORTER) };
   const plan = planQuickSort(st.items, SORTER, SortType.DURATION);
+  work.sorted = measureQuickSort(plan.sorted, SORTER);
   for (const ev of plan.events) {
     if (ev.t === 'cmp') st.cmp++;
     if ((ev.t === 'swap' || ev.t === 'pswap') && ev.a !== ev.b) st.swp++;
@@ -590,6 +612,7 @@ async function run() {
     if (ev.t === 'fix') view.fixed.add(ev.i);
   }
   st.verified = plan.ok;
+  st.work = work;
   st.items.forEach((x) => { x.hot = false; });
   renderBoard(true); renderAnswer(true); renderWinCard(true); renderDrawer();
   st.running = false; $('go').disabled = false;

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { loadSorter, planQuickSort, replayPartition, nameBytes, SortType } from '../js/engine.js';
+import { loadSorter, planQuickSort, replayPartition, measureQuickSort, expectedComparisons, nameBytes, SortType } from '../js/engine.js';
 import { routeOptions, activeServices, HORIZON_MIN, SLACK_MIN, MAX_ROUTES, MIN_TRANSFER_MIN, MAX_TRANSFER_WAIT } from '../js/schedule.js';
 
 const wasm = readFileSync(new URL('../wasm/sort.wasm', import.meta.url));
@@ -30,6 +30,59 @@ test('the planned quick sort is verified against bus_quick_sort', async () => {
     for (let i = 1; i < n; i++) assert.ok(plan.sorted[i - 1].duration <= plan.sorted[i].duration);
     assert.equal(plan.events.at(-1).t, 'done');
   }
+});
+
+test('an already sorted array is the worst case: n(n-1)/2 comparisons', async () => {
+  const sorter = await loadSorter(wasm);
+  for (let n = 0; n <= sorter.max; n++) {
+    const sorted = Array.from({ length: n }, (_, i) => ({ name: `s${i}`, distance: 0, duration: 10 + i, frequency: 1 }));
+    const m = measureQuickSort(sorted, sorter);
+    assert.equal(m.comparisons, n > 1 ? n * (n - 1) / 2 : 0);
+    assert.equal(m.depth, Math.max(0, n - 1));
+  }
+});
+
+test('the measured comparisons are the ones the animation shows, and the array ends sorted', async () => {
+  const sorter = await loadSorter(wasm);
+  for (let k = 0; k < 200; k++) {
+    const arr = lines(1 + rnd(40), k % 2 ? 5 : 200);
+    const m = measureQuickSort(arr, sorter);
+    const measured = sorter.read(arr.length);
+    const plan = planQuickSort(arr, sorter);
+    assert.equal(m.comparisons, plan.events.filter((ev) => ev.t === 'cmp').length);
+    assert.deepEqual(measured.map((x) => x.name), plan.sorted.map((x) => x.name));
+  }
+});
+
+test('the average over every order of n keys is 2(n+1)H(n) - 4n', async () => {
+  const sorter = await loadSorter(wasm);
+  const orders = (a) => (a.length < 2 ? [a] : a.flatMap((x, i) => orders([...a.slice(0, i), ...a.slice(i + 1)]).map((rest) => [x, ...rest])));
+  for (let n = 1; n <= 7; n++) {
+    const all = orders(Array.from({ length: n }, (_, i) => i));
+    const total = all.reduce((sum, o) => sum + measureQuickSort(o.map((d) => ({ name: `k${d}`, distance: 0, duration: d, frequency: 1 })), sorter).comparisons, 0);
+    assert.ok(Math.abs(total / all.length - expectedComparisons(n)) < 1e-9, `n=${n}`);
+  }
+});
+
+test('on our routes, ordering by departure costs about as much as ordering by line', async () => {
+  // The (i) panel says so; this is the measurement behind it.
+  const sorter = await loadSorter(wasm);
+  const day = new Date(2026, 11, 14), keys = Object.keys(data.campuses);
+  let byLine = 0, byDep = 0, worst = 0, searches = 0;
+  for (const from of keys) for (const to of keys) {
+    if (from === to) continue;
+    for (let now = 6 * 60; now < 23 * 60; now += 60) {
+      const routes = routeOptions(data, from, to, day, now, MAX_ROUTES).map((r, i) => ({ name: `r${i}`, distance: 0, duration: r.total, frequency: 1, dep: r.dep }));
+      if (routes.length < 2) continue;
+      searches++;
+      byLine += measureQuickSort(routes, sorter).comparisons;
+      byDep += measureQuickSort(routes.slice().sort((a, b) => a.dep - b.dep), sorter).comparisons;
+      worst += routes.length * (routes.length - 1) / 2;
+    }
+  }
+  assert.ok(searches > 90, `${searches} searches`);
+  assert.ok(Math.abs(byDep - byLine) < 0.1 * byLine, `by line ${byLine}, by departure ${byDep}`);
+  assert.ok(byLine < 0.6 * worst, `by line ${byLine}, worst case ${worst}`);
 });
 
 test('names are cut to 20 bytes without breaking Hebrew letters', () => {

@@ -1,7 +1,7 @@
 // huji-bus service worker: makes the site installable as an app and lets it open without a connection.
 // The network comes first, so a new version or timetable shows up right away. If the network is down,
 // or slower than 3 seconds (a bus stop with bad reception), the saved copy answers instead.
-const CACHE = 'huji-bus-v2';
+const CACHE = 'huji-bus-v3';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'favicon.svg',
   'js/app.js', 'js/engine.js', 'js/schedule.js', 'js/routes.js', 'wasm/sort.wasm', 'data/trips.json', 'data/timetable.bin',
