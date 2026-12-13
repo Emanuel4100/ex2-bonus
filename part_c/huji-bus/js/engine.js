@@ -85,6 +85,31 @@ export function replayPartition(arr, s, e, type) {
   return { events, pivot: low, result: a };
 }
 
+// How much work bus_quick_sort does on an array, measured with the real C partition().
+// partition(s, e) compares each cell from s to e - 1 with the pivot, so one call makes
+// e - s comparisons. depth = the most partition calls inside each other.
+export function measureQuickSort(items, sorter, type = SortType.DURATION) {
+  const n = items.length;
+  let comparisons = 0, depth = 0;
+  sorter.write(items);
+  (function qs(s, e, level) {
+    if (s >= e) return;
+    comparisons += e - s;
+    depth = Math.max(depth, level);
+    const p = sorter.partition(s, e, type);
+    if (p > s) qs(s, p - 1, level + 1);
+    qs(p + 1, e, level + 1);
+  })(0, n - 1, 1);
+  return { n, comparisons, depth };
+}
+
+// Expected comparisons of this quick sort on n different keys in random order: 2(n+1)H(n) - 4n.
+export function expectedComparisons(n) {
+  let h = 0;
+  for (let k = 1; k <= n; k++) h += 1 / k;
+  return n < 2 ? 0 : 2 * (n + 1) * h - 4 * n;
+}
+
 const sameOrder = (x, y) => x.length === y.length && x.every((it, i) => it.name === y[i].name && it.duration === y[i].duration);
 
 // Runs bus_quick_sort's recursion, with the real C partition() at every step.

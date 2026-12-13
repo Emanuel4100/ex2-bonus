@@ -113,6 +113,11 @@ pre.code span{display:block;padding:0 12px;white-space:pre;color:#A994AD}
 pre.code span.on{background:rgba(40,218,215,.16);color:#fff;box-shadow:inset 3px 0 0 var(--cyan)}
 .ptab{display:grid;grid-template-columns:auto auto 1fr;gap:4px 14px;font:400 13px var(--mono);direction:ltr}
 .ptab b{color:var(--cyan);font-weight:700}
+.work{display:grid;gap:10px}
+.wk{display:grid;grid-template-columns:1fr auto;gap:4px 10px;font-size:14px;color:#DCCFDE}
+.wk b{font:400 13px var(--mono);color:var(--ink)}
+.wk i{grid-column:1/-1;height:8px;border-radius:4px;min-width:4px}
+.drawer p.wn{font-size:13px;color:var(--muted)}
 @media(min-width:901px){.stage{position:sticky;top:0;align-self:start;height:calc(100vh - 73px)}}
 @media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr)}.panel{border:0}.stage{min-height:560px}}
 @media(max-width:600px){.hud{inset-inline:12px;top:12px}.hud .msg{font-size:15px;line-height:1.4}.legend{gap:10px;font-size:12px}.ctl{inset-inline:12px;gap:8px}.speed input{width:90px}}
@@ -175,7 +180,12 @@ pre.code span.on{background:rgba(40,218,215,.16);color:#fff;box-shadow:inset 3px
 <div class="dhead"><h2>מה קורה בקוד</h2><button class="ghost" type="button" id="closeBtn">סגירה</button></div>
 <div>
 <h3>מה זה "הכי מהיר"</h3>
-<p>לוקחים את כל המסלולים מהקמפוס ליעד: קווים ישירים, ומסלולים של שני קווים עם החלפה אחת (כולל הליכה קצרה בין תחנות). את החיפוש עושה קוד C (<code>routes.c</code>) שרץ ב-WebAssembly ליד המיון: חיפוש בינארי בלוח הזמנים מוצא לכל נסיעה של הקו הראשון את האוטובוס השני שמגיע הכי מוקדם. כל מסלול מופיע פעם אחת, עם היציאה שמגיעה הכי מוקדם, ומסודר לפי קו כמו בשלט של תחנה. הזמן של מסלול הוא כל מה שקורה מעכשיו ועד היעד: המתנה, נסיעה, ובהחלפה גם הליכה, המתנה ונסיעה שנייה. מסלולים איטיים ביותר מ-20 דקות מהמהיר מסוננים לפני המיון. כל מסלול הופך למבנה <code>BusLine</code>: הזמן הכולל נכנס ל-<code>duration</code>, המרחק בקילומטרים ל-<code>distance</code>, ועוד כמה דקות יוצא הבא באותו מסלול ל-<code>frequency</code>. ממיינים את המערך עם quick sort לפי <code>DURATION</code>, ומי שבתא הראשון הוא התשובה. למה לא לסדר אותם מראש לפי זמן יציאה? כי מערך שכבר כמעט ממוין הוא המקרה הגרוע של quick sort עם pivot אחרון: הרקורסיה מגיעה לעומק n ומספר ההשוואות ל-n²/2.</p>
+<p>לוקחים את כל המסלולים מהקמפוס ליעד: קווים ישירים, ומסלולים של שני קווים עם החלפה אחת (כולל הליכה קצרה בין תחנות). את החיפוש עושה קוד C (<code>routes.c</code>) שרץ ב-WebAssembly ליד המיון: חיפוש בינארי בלוח הזמנים מוצא לכל נסיעה של הקו הראשון את האוטובוס השני שמגיע הכי מוקדם. כל מסלול מופיע פעם אחת, עם היציאה שמגיעה הכי מוקדם, ומסודר לפי קו כמו בשלט של תחנה. הזמן של מסלול הוא כל מה שקורה מעכשיו ועד היעד: המתנה, נסיעה, ובהחלפה גם הליכה, המתנה ונסיעה שנייה. מסלולים איטיים ביותר מ-20 דקות מהמהיר מסוננים לפני המיון. כל מסלול הופך למבנה <code>BusLine</code>: הזמן הכולל נכנס ל-<code>duration</code>, המרחק בקילומטרים ל-<code>distance</code>, ועוד כמה דקות יוצא הבא באותו מסלול ל-<code>frequency</code>. ממיינים את המערך עם quick sort לפי <code>DURATION</code>, ומי שבתא הראשון הוא התשובה.</p>
+</div>
+<div>
+<h3>כמה עבודה עשה המיון</h3>
+<p style="margin-bottom:10px">ה-quick sort של תרגיל 2 בוחר תמיד את התא האחרון בתור pivot. אם המערך כבר ממוין, כל partition מוריד רק תא אחד, ולכן יש <bdi dir="ltr">n(n−1)/2</bdi> השוואות והרקורסיה מגיעה לעומק <bdi dir="ltr">n−1</bdi>. המספרים כאן נמדדים בכל מיון: ה-partition של C רץ על אותם מסלולים בשלושה סדרים שונים. חשבנו שסדר לפי שעת יציאה יהיה קרוב לממוין ולכן איטי, אבל המדידה הראתה שההבדל קטן, אז נשארנו עם הסדר לפי קו, שקל לקרוא.</p>
+<div class="work" id="work"></div>
 </div>
 <div>
 <h3>המערך בזיכרון</h3>
