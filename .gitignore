@@ -1,0 +1,9 @@
+__pycache__/
+.pytest_cache/
+*.so
+*.o
+part_a/bus_lines/sort_lines
+part_b/visualize_sorts
+part_b/visualize_sorts_buggy
+build/
+node_modules/

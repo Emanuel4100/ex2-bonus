@@ -1,0 +1,61 @@
+=== bus_bubble_sort(start, end) - sort by name ===
+
+sizeof(BusLine) = 36 bytes (0x24): name[21] + padding + 3 ints.
+So for a BusLine *p, p + 1 is the NEXT BusLine, 36 bytes later - not the next byte.
+Addresses are examples starting at 0x1000; the distances between them are the real ones.
+
+Initial array in memory:
+  address         0x1000   0x1024   0x1048   
+  index           [0]      [1]      [2]      
+  name            Dan      Alice    Charlie  
+
+start = 0x1000 (first cell), end = 0x1048 (LAST cell, not one past it)
+In your code i and j are int counters; the pointers being compared are start + j and start + j + 1.
+
+----------------------------------------------------------------------------
+i = 0, comparison #1:  j = 0  ->  pointer start + 0 = 0x1000,  j + 1 -> 0x1024
+  (0x1000 + 36 bytes = 0x1024: one BusLine further)
+  address         0x1000   0x1024   0x1048   
+  index           [0]      [1]      [2]      
+  name            Dan      Alice    Charlie  
+  start           ^                          
+  end                               ^        
+  start + j       ^                          
+  start + j + 1            ^                 
+  strcmp("Dan", "Alice") = 3  ->  > 0, SWAP
+  swap_lines(0x1000, 0x1024): the two 36-byte structs exchange contents; the pointers stay where they are.
+  after swap: [0x1000] Alice | [0x1024] Dan | [0x1048] Charlie
+----------------------------------------------------------------------------
+i = 0, comparison #2:  j = 1  ->  pointer start + 1 = 0x1024,  j + 1 -> 0x1048
+  (0x1024 + 36 bytes = 0x1048: one BusLine further)
+  address         0x1000   0x1024   0x1048   
+  index           [0]      [1]      [2]      
+  name            Alice    Dan      Charlie  
+  start           ^                          
+  end                               ^        
+  start + j                ^                 
+  start + j + 1                     ^        
+  strcmp("Dan", "Charlie") = 1  ->  > 0, SWAP
+  swap_lines(0x1024, 0x1048): the two 36-byte structs exchange contents; the pointers stay where they are.
+  after swap: [0x1000] Alice | [0x1024] Charlie | [0x1048] Dan
+----------------------------------------------------------------------------
+i = 1, comparison #3:  j = 0  ->  pointer start + 0 = 0x1000,  j + 1 -> 0x1024
+  (0x1000 + 36 bytes = 0x1024: one BusLine further)
+  address         0x1000   0x1024   0x1048   
+  index           [0]      [1]      [2]      
+  name            Alice    Charlie  Dan      
+  already final                     done     
+  start           ^                          
+  end                               ^        
+  start + j       ^                          
+  start + j + 1            ^                 
+  strcmp("Alice", "Charlie") = -2  ->  <= 0, no swap
+----------------------------------------------------------------------------
+
+Done: 3 comparisons, 2 swaps.
+is_sorted_by_name (from test_bus_lines.c): yes
+Sorted result:
+  Alice,20,30,10
+  Charlie,30,40,15
+  Dan,10,20,5
+RESULT: every step above was taken from your bus_bubble_sort as it ran
