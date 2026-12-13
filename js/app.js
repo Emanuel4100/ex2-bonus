@@ -35,7 +35,7 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 let DATA = null, SORTER = null;
 const addr = (i) => '0x' + (SORTER ? SORTER.address(i) : 0x1000 + i * 36).toString(16).toUpperCase();
 
-const st = { from: 'givat', to: 'scopus', day: null, custom: null, running: false, skip: false, speed: 1, items: [], cmp: 0, swp: 0, verified: null };
+const st = { from: 'givat', to: 'scopus', day: null, custom: null, running: false, skip: false, speed: 3, items: [], cmp: 0, swp: 0, verified: null };
 
 /* ---------- laser sounds, synthesized with Web Audio ---------- */
 /* ---------- laser sounds, synthesized with Web Audio ---------- */
@@ -61,8 +61,8 @@ const sfx = {
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(g); g.connect(this.out); o.start(t); o.stop(t + dur + 0.03);
   },
-  noise(dur, f0, f1, vol) {
-    const c = this.ctx, t = c.currentTime, len = Math.floor(c.sampleRate * dur), buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+  noise(dur, f0, f1, vol, delay = 0) {
+    const c = this.ctx, t = c.currentTime + delay, len = Math.floor(c.sampleRate * dur), buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     const s = c.createBufferSource(), bp = c.createBiquadFilter(), g = c.createGain();
     s.buffer = buf; bp.type = 'bandpass'; bp.Q.value = 3;
@@ -74,7 +74,17 @@ const sfx = {
   swap() { if (!this.ok()) return; this.noise(0.3, 280, 3200, 0.3); this.tone('triangle', 260, 880, 0.22, 0.12); },
   thud() { if (!this.ok()) return; this.tone('sine', 150, 36, 0.38, 0.55); this.noise(0.16, 900, 180, 0.18); },
   fix() { if (!this.ok()) return; this.tone('square', 1320, 1320, 0.06, 0.05); this.tone('square', 1760, 1760, 0.08, 0.045, 0.055); },
-  win() { if (!this.on || !this.ctx || this.ctx.state !== 'running') return; [523, 659, 784, 1047].forEach((f, i) => this.tone('square', f, f, 0.14, 0.09, i * 0.09)); this.tone('sawtooth', 260, 2600, 0.6, 0.12, 0.36); }
+  live() { return this.on && this.ctx && this.ctx.state === 'running'; },
+  win(delay = 0) { if (!this.live()) return; [523, 659, 784, 1047].forEach((f, i) => this.tone('square', f, f, 0.14, 0.09, delay + i * 0.09)); this.tone('sawtooth', 260, 2600, 0.6, 0.12, delay + 0.36); },
+  // the winner celebration: a rising charge, a big boom, then firework crackles
+  charge(dur) { if (!this.live()) return; this.tone('sawtooth', 90, 1400, dur, 0.12); this.tone('square', 45, 700, dur, 0.05); this.noise(dur, 200, 5000, 0.14); },
+  boom() {
+    if (!this.live()) return;
+    this.tone('sine', 150, 26, 1.3, 0.95); this.tone('triangle', 95, 30, 0.9, 0.45);
+    this.noise(1.1, 2600, 80, 0.85); this.noise(0.25, 6000, 1500, 0.4);
+    this.win(0.3);
+  },
+  pop(delay = 0) { if (!this.live()) return; this.noise(0.35, 3200, 500, 0.32, delay); this.tone('square', 1500 + Math.random() * 900, 220, 0.14, 0.05, delay); }
 };
 
 
@@ -198,6 +208,24 @@ async function initScene() {
   app.stage.filterArea = app.screen;
   applyFilters();
 
+  // particles for the winner explosion: sprites that share two small textures
+  const dotTex = app.renderer.generateTexture(new PIXI.Graphics().circle(0, 0, 8).fill({ color: 0xffffff }));
+  const shardTex = app.renderer.generateTexture(new PIXI.Graphics().rect(0, 0, 16, 4).fill({ color: 0xffffff }));
+  const parts = [];
+  function emit(x, y, o) {
+    for (let i = 0; i < o.count; i++) {
+      const sp = new PIXI.Sprite(o.shard ? shardTex : dotTex);
+      sp.anchor.set(0.5); sp.blendMode = 'add'; sp.tint = o.colors[i % o.colors.length];
+      const a = (o.dir ?? 0) + (Math.random() - 0.5) * (o.spread ?? Math.PI * 2), v = o.speed * (0.3 + Math.random() * 0.9);
+      const sc = (o.size ?? 0.5) * (0.5 + Math.random());
+      sp.scale.set(sc); sp.position.set(x, y); sp.rotation = a; fxLayer.addChild(sp);
+      parts.push({ sp, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: o.gravity ?? 600, drag: o.drag ?? 1.6, life: 0, max: (o.life ?? 1.2) * (0.6 + Math.random() * 0.6), sc, spin: o.shard ? (Math.random() - 0.5) * 22 : 0 });
+    }
+  }
+  const flash = new PIXI.Graphics(); flash.alpha = 0; app.stage.addChild(flash);
+  const winGlow = new PIXI.Graphics(); floorLayer.addChild(winGlow);
+  let champ = null, crown = null, emberT = 0;
+
   let bars = [], n = 0, L = {}, beam = null, shakeAmt = 0, pivotIdx = null;
   const txt = (s, size, color, family, weight) => { const t = new PIXI.Text({ text: s, style: { fontFamily: family, fontSize: size, fill: color, fontWeight: weight } }); t.anchor.set(0.5); return t; };
   function tagBox(label, bg, fg) {
@@ -237,10 +265,12 @@ async function initScene() {
     L = metrics(); drawBackdrop();
     bars.forEach((b, i) => { b.c.position.set(slotX(i), L.floorY); drawBar(b); });
     if (beam) drawBeam(1);
+    placeCrown();
   }
   function build(items) {
     bars.forEach((b) => b.c.destroy({ children: true }));
     if (beam) { beam.destroy(); beam = null; }
+    champ = null; winGlow.clear(); if (crown) { crown.destroy(); crown = null; }
     seg.clear(); pivotIdx = null; Object.values(tags).forEach((t) => { t.visible = false; });
     n = items.length;
     bars = items.map((it) => {
@@ -293,8 +323,7 @@ async function initScene() {
       await to(s, { p: 1, duration: 0.16, ease: 'power2.out', onUpdate: draw });
       sparks(b.x, b.y, color);
       await wait(life);
-      await to(s, { a: 0, duration: 0.22, onUpdate: draw });
-      g.destroy();
+      to(s, { a: 0, duration: 0.22, onUpdate: draw }).then(() => g.destroy());
     })();
   }
   const topOf = (i) => ({ x: bars[i].c.x, y: L.floorY - bars[i].top - 3 });
@@ -319,7 +348,7 @@ async function initScene() {
     }
   }
   async function swap(i, j, big) {
-    if (i === j) { await to(bars[i].c.scale, { x: 1.12, y: 1.04, duration: 0.1 }); await to(bars[i].c.scale, { x: 1, y: 1, duration: 0.12 }); return; }
+    if (i === j) { await to(bars[i].c.scale, { x: 1.12, y: 1.04, duration: 0.05 }); await to(bars[i].c.scale, { x: 1, y: 1, duration: 0.07 }); return; }
     const A = bars[i], B = bars[j], xa = slotX(j), xb = slotX(i);
     big ? sfx.thud() : sfx.swap();
     laser(topOf(i), topOf(j), big ? C.mag : C.blue, 0.2, 2);
@@ -340,24 +369,105 @@ async function initScene() {
     const b = bars[0], x = b.c.x, y0 = L.floorY - b.top - 44, h = (y0 + 10) * p;
     beam.clear().rect(x - 9, y0 - h, 18, h).fill({ color: C.mint, alpha: 0.18 }).rect(x - 2.5, y0 - h, 5, h).fill({ color: C.white, alpha: 0.95 });
   }
+  // real-time tween for the celebration: it does not follow the speed slider
+  const rt = (obj, vars) => new Promise((res) => {
+    if (!window.gsap) { for (const key in vars) if (key in obj) obj[key] = vars[key]; return res(); }
+    gsap.to(obj, Object.assign({}, vars, { onComplete: res }));
+  });
+  const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+  const PAL = [C.mint, C.cyan, C.mag, C.blue, C.white];
+  function placeCrown() {
+    if (!crown || !bars[0]) return;
+    const half = crown.baseW / 2 + 14;
+    crown.position.set(Math.min(Math.max(bars[0].c.x, half), L.W - half), Math.max(42, L.floorY - bars[0].top - 92));
+  }
+  function ring(x, y, color, to, dur, width = 4) {
+    const r = new PIXI.Graphics().circle(0, 0, 20).stroke({ width, color });
+    r.position.set(x, y); r.blendMode = 'add'; fxLayer.addChild(r);
+    rt(r.scale, { x: to, y: to, duration: dur, ease: 'expo.out' }); rt(r, { alpha: 0, duration: dur, ease: 'power1.in' }).then(() => r.destroy());
+  }
+  function firework(x, y, delay) {
+    setTimeout(() => {
+      if (!champ) return;
+      sfx.pop();
+      const c = PAL[Math.floor(Math.random() * 4)];
+      emit(x, y, { count: 46, colors: [c, C.white, c], speed: 430, gravity: 260, drag: 1.4, life: 1.1, size: 0.32 });
+      ring(x, y, c, 4, 0.6, 2);
+    }, delay);
+  }
   async function winner() {
     const b = bars[0];
+    if (reduced) {
+      beam = new PIXI.Graphics(); beam.blendMode = 'add'; fxLayer.addChild(beam); drawBeam(1); return;
+    }
+    const others = bars.slice(1), x = b.c.x, top = () => ({ x: b.c.x, y: L.floorY - b.top * b.c.scale.y - 6 });
+    // 1. charge: every other bus fires a laser into the winner, which swells up
+    sfx.charge(0.55);
+    others.forEach((o) => rt(o.c, { alpha: 0.3, duration: 0.35 }));
+    rt(b.c.scale, { x: 1.35, y: 1.12, duration: 0.5, ease: 'back.in(2.2)' });
+    shake(3);
+    others.forEach((o, i) => setTimeout(() => laser(topOf(bars.indexOf(o)), top(), PAL[i % 4], 0.12, 2.5), i * 32));
+    const orb = new PIXI.Graphics().circle(0, 0, 18).fill({ color: C.white }); orb.blendMode = 'add'; orb.scale.set(0.1);
+    orb.position.set(top().x, top().y); fxLayer.addChild(orb);
+    rt(orb.scale, { x: 1.6, y: 1.6, duration: 0.5, ease: 'power2.in' });
+    await sleep(520);
+    // 2. boom
+    const p = top(); orb.destroy();
+    champ = b;
+    sfx.boom();
+    shakeAmt = 30;
+    flash.clear().rect(0, 0, L.W, L.H).fill({ color: 0xffffff }); flash.alpha = 0.9;
+    rt(flash, { alpha: 0, duration: 0.55, ease: 'power2.out' });
+    bloom.bloomScale = 3.2; bloom.brightness = 1.35;
+    rt(bloom, { bloomScale: 1.15, brightness: 1, duration: 1.2, ease: 'power2.out' });
+    wave(p.x, p.y, 90, C.mint);
+    const f2 = new F.ShockwaveFilter({ center: { x: p.x, y: p.y }, amplitude: 60, wavelength: 220, speed: 1100, brightness: 1.4, radius: 1400, time: 0 });
+    waves.push({ f: f2, t: -0.12, max: 1.4 }); applyFilters();
+    [C.white, C.mint, C.cyan, C.mag, C.blue].forEach((c, i) => setTimeout(() => ring(p.x, p.y, c, 16 + i * 4, 0.9 + i * 0.1, 6 - i), i * 70));
+    emit(p.x, p.y, { count: 170, colors: PAL, speed: 1000, gravity: 520, drag: 1.5, life: 1.6, size: 0.55 });
+    emit(p.x, p.y, { count: 46, colors: [C.mint, C.cyan, C.white], speed: 1300, gravity: 700, drag: 1.2, life: 1.4, size: 0.9, shard: true });
+    emit(p.x, L.floorY, { count: 60, colors: [C.cyan, C.mint], speed: 650, gravity: 900, drag: 1.8, life: 0.9, size: 0.35, dir: -Math.PI / 2, spread: Math.PI * 0.9 });
+    rt(b.c.scale, { x: 1, y: 1, duration: 0.9, ease: 'elastic.out(1.1, 0.35)' });
+    others.forEach((o) => rt(o.c, { alpha: 0.55, duration: 1.2, delay: 0.5 }));
+    // 3. the beam and the crown
     beam = new PIXI.Graphics(); beam.blendMode = 'add'; fxLayer.addChild(beam);
     const s = { p: 0 };
-    sfx.win(); shake(9); wave(b.c.x, L.floorY - b.top, 34, C.mint);
-    await to(s, { p: 1, duration: 0.55, ease: 'power2.out', onUpdate: () => drawBeam(s.p) });
-    drawBeam(1);
+    rt(s, { p: 1, duration: 0.45, ease: 'power3.out', onUpdate: () => drawBeam(s.p) });
+    crown = new PIXI.Text({ text: 'הכי מהיר', style: { fontFamily: 'Rubik, sans-serif', fontSize: 40, fontWeight: '900', fill: C.mint, stroke: { color: 0x1c091b, width: 7 } } });
+    crown.anchor.set(0.5); crown.baseW = crown.width; crown.scale.set(0); ptrLayer.addChild(crown); placeCrown();
+    rt(crown.scale, { x: 1, y: 1, duration: 0.8, delay: 0.1, ease: 'elastic.out(1.2, 0.4)' });
+    // 4. fireworks keep going while the answer shows up
+    for (let i = 0; i < 5; i++) firework(L.W * (0.15 + Math.random() * 0.7), 60 + Math.random() * Math.max(60, L.floorY * 0.4), 380 + i * 260);
+    await sleep(650);
   }
   app.ticker.add((tk) => {
     const dt = tk.deltaMS / 1000;
     for (const d of dust) { d.g.x += d.vx; d.g.y += d.vy; if (d.g.y < -5) { d.g.y = L.H + 5; d.g.x = Math.random() * L.W; } }
     if (shakeAmt > 0.15) {
       world.x = (Math.random() - 0.5) * 2 * shakeAmt; world.y = (Math.random() - 0.5) * 2 * shakeAmt;
-      rgb.redX = shakeAmt * 0.5; rgb.blueX = -shakeAmt * 0.5; shakeAmt *= 0.86;
+      rgb.redX = shakeAmt * 0.5; rgb.blueX = -shakeAmt * 0.5; shakeAmt *= Math.pow(0.86, dt * 60);
     } else if (shakeAmt) { shakeAmt = 0; world.x = 0; world.y = 0; rgb.redX = 0; rgb.blueX = 0; }
     if (waves.length) {
-      for (const w of waves) { w.t += dt; w.f.time = w.t; }
-      const before = waves.length; waves = waves.filter((w) => w.t < 0.9); if (waves.length !== before) applyFilters();
+      for (const w of waves) { w.t += dt; w.f.time = Math.max(0, w.t); }
+      const before = waves.length; waves = waves.filter((w) => w.t < (w.max || 0.9)); if (waves.length !== before) applyFilters();
+    }
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const q = parts[i]; q.life += dt;
+      if (q.life >= q.max) { q.sp.destroy(); parts.splice(i, 1); continue; }
+      const k = Math.exp(-q.drag * dt); q.vx *= k; q.vy = q.vy * k + q.g * dt;
+      q.sp.x += q.vx * dt; q.sp.y += q.vy * dt; q.sp.rotation += q.spin * dt;
+      const f = 1 - q.life / q.max; q.sp.alpha = f; if (!q.spin) q.sp.scale.set(q.sc * (0.35 + 0.65 * f));
+    }
+    winGlow.clear();
+    if (champ && !champ.c.destroyed) {
+      const pulse = 0.65 + Math.sin(performance.now() / 160) * 0.35, x = champ.c.x, h = champ.top + 12;
+      winGlow.ellipse(x, L.floorY, L.bw * 1.7, 11).fill({ color: C.mint, alpha: 0.55 * pulse });
+      winGlow.roundRect(x - L.bw * 0.95, L.floorY - h, L.bw * 1.9, h, 8).fill({ color: C.mint, alpha: 0.1 * pulse });
+      emberT += dt;
+      while (emberT > 0.05) {
+        emberT -= 0.05;
+        emit(x + (Math.random() - 0.5) * L.bw, L.floorY - Math.random() * champ.top, { count: 1, colors: [C.mint, C.cyan], speed: 50, gravity: -140, drag: 0.6, life: 1.3, size: 0.22, dir: -Math.PI / 2, spread: 1 });
+      }
     }
     pivotGlow.clear();
     if (pivotIdx !== null && bars[pivotIdx]) {
@@ -367,9 +477,9 @@ async function initScene() {
   });
   async function play(ev) {
     pointers(ev);
-    if (ev.t === 'part') { sfx.tone && sfx.ok() && sfx.tone('sine', 220, 440, 0.15, 0.08); await wait(0.5); }
-    else if (ev.t === 'call') await wait(0.25);
-    else if (ev.t === 'cmp') { sfx.laser(ev.less); shake(ev.less ? 2.5 : 1.2); await laser(topOf(ev.curr), topOf(ev.pivot), ev.less ? C.mint : C.mag, 0.3); }
+    if (ev.t === 'part') { sfx.ok() && sfx.tone('sine', 220, 440, 0.15, 0.08); await wait(0.35); }
+    else if (ev.t === 'call') await wait(0.15);
+    else if (ev.t === 'cmp') { sfx.laser(ev.less); shake(ev.less ? 2.5 : 1.2); await laser(topOf(ev.curr), topOf(ev.pivot), ev.less ? C.mint : C.mag, 0.18); }
     else if (ev.t === 'swap') await swap(ev.a, ev.b, false);
     else if (ev.t === 'pswap') await swap(ev.a, ev.b, true);
     else if (ev.t === 'fix') { fix(ev.i); await wait(0.2); }
