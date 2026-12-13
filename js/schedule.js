@@ -75,9 +75,9 @@ function transferOptions(bus1, bus2, walk, now) {
 const lineOrder = (a, b) => parseInt(a, 10) - parseInt(b, 10) || a.localeCompare(b);
 
 // All the route options from campus `from` to campus `to`, for someone at the stop at
-// minute `now` of `day`. Each route once, at most MAX_ROUTES, ordered like a timetable
+// minute `now` of `day`. Each route once, at most `limit`, ordered like a timetable
 // at a bus stop (direct lines first, by number) and NOT by arrival: that is the sort's job.
-export function routeOptions(data, from, to, day, now) {
+export function routeOptions(data, from, to, day, now, limit = MAX_ROUTES) {
   const pair = `${from}>${to}`;
   const yesterday = new Date(day); yesterday.setDate(day.getDate() - 1);
   const runs = activeServices(data, day), ranYesterday = activeServices(data, yesterday);
@@ -116,10 +116,10 @@ export function routeOptions(data, from, to, day, now) {
   // tighten the margin a minute at a time (a linear count, so nothing is sorted here).
   const fastest = Math.min(...routes.map((r) => r.arr));
   let slack = SLACK_MIN;
-  while (slack > 0 && routes.filter((r) => r.arr <= fastest + slack).length > MAX_ROUTES) slack--;
+  while (slack > 0 && routes.filter((r) => r.arr <= fastest + slack).length > limit) slack--;
   const kept = routes.filter((r) => r.arr <= fastest + slack);
 
   const direct = kept.filter((r) => r.kind === 'direct').sort((a, b) => lineOrder(a.lines[0], b.lines[0]));
   const transfer = kept.filter((r) => r.kind === 'transfer').sort((a, b) => lineOrder(a.lines[0], b.lines[0]) || lineOrder(a.lines[1], b.lines[1]));
-  return [...direct, ...transfer].slice(0, MAX_ROUTES);
+  return [...direct, ...transfer].slice(0, limit);
 }

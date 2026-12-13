@@ -32,6 +32,9 @@ const pad = (x) => String(x).padStart(2, '0');
 const hhmm = (m) => pad(Math.floor(m / 60) % 24) + ':' + pad(m % 60);
 const stopName = (s) => s.replace(/''/g, '"');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Phones and tablets: fewer routes on screen and lighter graphics, so it stays readable and smooth.
+const narrow = () => matchMedia('(max-width: 700px)').matches;
+const LITE = matchMedia('(max-width: 900px), (pointer: coarse)').matches;
 let DATA = null, SORTER = null;
 const addr = (i) => '0x' + (SORTER ? SORTER.address(i) : 0x1000 + i * 36).toString(16).toUpperCase();
 
@@ -97,7 +100,7 @@ const fmtYmd = (s) => `${s.slice(6, 8)}.${s.slice(4, 6)}.${s.slice(0, 4)}`;
 
 function candidates() {
   if (!DATA) return [];
-  return routeOptions(DATA, st.from, st.to, st.day, depMin()).map((r, i) => ({
+  return routeOptions(DATA, st.from, st.to, st.day, depMin(), narrow() ? 10 : 16).map((r, i) => ({
     // BusLine fields: name (the route plus its cell number, so every cell is unique),
     // distance (km), duration (minutes from now until you arrive, the sort key),
     // frequency (minutes until the next bus of the same route).
@@ -207,7 +210,7 @@ async function initScene() {
   const F = await import('pixi-filters');
   const host = $('scene');
   const app = new PIXI.Application();
-  await app.init({ resizeTo: host, background: '#1C091B', antialias: true, resolution: Math.min(devicePixelRatio, 2), autoDensity: true });
+  await app.init({ resizeTo: host, background: '#1C091B', antialias: !LITE, resolution: Math.min(devicePixelRatio, LITE ? 1.5 : 2), autoDensity: true });
   host.appendChild(app.canvas);
   const C = { cyan: 0x28dad7, mint: 0x60f8cd, blue: 0x2a1dfb, mag: 0xc100c4, line: 0x45224a, muted: 0xc2aec6, white: 0xffffff };
 
@@ -227,10 +230,12 @@ async function initScene() {
   floorLayer.addChild(seg, floor, pivotGlow);
   const addrs = [];
 
-  const bloom = new F.AdvancedBloomFilter({ threshold: 0.32, bloomScale: 1.15, brightness: 1, blur: 7, quality: 6 });
+  const bloom = new F.AdvancedBloomFilter({ threshold: 0.32, bloomScale: 1.15, brightness: 1, blur: LITE ? 5 : 7, quality: LITE ? 3 : 6 });
   const rgb = new F.RGBSplitFilter({ red: { x: 0, y: 0 }, green: { x: 0, y: 0 }, blue: { x: 0, y: 0 } });
   let waves = [];
-  const applyFilters = () => { app.stage.filters = [bloom, rgb, ...waves.map((w) => w.f)]; };
+  // The RGB split only runs while the screen shakes: a full-screen filter costs a lot on phones.
+  let rgbOn = false;
+  const applyFilters = () => { app.stage.filters = [bloom, ...(rgbOn ? [rgb] : []), ...waves.map((w) => w.f)]; };
   app.stage.filterArea = app.screen;
   applyFilters();
 
@@ -262,9 +267,9 @@ async function initScene() {
   const tags = { low: tagBox('low', C.blue, C.white), curr: tagBox('curr', C.cyan, 0x1c091b), pivot: tagBox('pivot', C.mag, C.white) };
 
   function metrics() {
-    const W = app.screen.width, H = app.screen.height, floorY = H - 190;
+    const W = app.screen.width, H = app.screen.height, floorY = H - (W < 600 ? 220 : 190);
     const sw = Math.min(120, (W - 60) / Math.max(n, 1));
-    return { W, H, floorY, sw, bw: Math.max(16, sw * 0.5), maxH: Math.max(90, floorY - 150) };
+    return { W, H, floorY, sw, bw: Math.max(14, sw * 0.5), maxH: Math.max(90, floorY - (W < 600 ? 175 : 150)) };
   }
   const slotX = (i) => L.W / 2 + (i - (n - 1) / 2) * L.sw;
   function drawBackdrop() {
@@ -292,11 +297,14 @@ async function initScene() {
       y += h;
     }
     b.cap.clear().rect(-w / 2, -y - 2, w, 3).fill({ color: C.white });
-    b.sub.position.set(0, -y - 16); b.sub.text = L.sw >= 92 && !two ? `${it.wait}+${it.ride}=${it.total}′` : `${it.total}′`; b.sub.visible = L.sw >= 40;
+    b.sub.position.set(0, -y - 16); b.sub.text = L.sw >= 92 && !two ? `${it.wait}+${it.ride}=${it.total}′` : `${it.total}′`; b.sub.visible = L.sw >= 34;
     // Line names read top to bottom in the order you ride them; the second one sits right above its segment.
-    b.num.position.set(0, -y - (two ? 56 : 36)); b.num.style.fill = fixed ? C.mint : C.white;
-    if (b.num2) { b.num2.position.set(0, -y - 36); b.num2.style.fill = fixed ? C.mint : C.cyan; }
-    b.top = y; b.label = two ? 56 : 36;
+    // Their size follows the slot width, so neighbours never overlap on a narrow screen.
+    const fs = Math.round(Math.max(10, Math.min(20, L.sw * 0.4))), base = b.sub.visible ? 26 : 6;
+    b.num.style.fontSize = fs; b.num.style.fill = fixed ? C.mint : C.white;
+    b.num.position.set(0, -y - base - (two ? fs * 1.5 + 2 : fs / 2));
+    if (b.num2) { b.num2.style.fontSize = fs; b.num2.position.set(0, -y - base - fs / 2); b.num2.style.fill = fixed ? C.mint : C.cyan; }
+    b.top = y; b.label = base + (two ? fs * 2 + 2 : fs);
   }
   function layout() {
     L = metrics(); drawBackdrop();
@@ -379,7 +387,7 @@ async function initScene() {
       seg.rect(x0, L.floorY + 3, x1 - x0, 4).fill({ color: C.cyan, alpha: 0.7 });
     }
     pivotIdx = live ? ev.pivot : null;
-    const rowY = { low: 50, curr: 78, pivot: 106 };
+    const rowY = L.W < 600 ? { low: 36, curr: 60, pivot: 84 } : { low: 50, curr: 78, pivot: 106 };
     for (const p of ['low', 'curr', 'pivot']) {
       const v = ev[p], t = tags[p], show = live && v !== null && v !== undefined;
       if (!show) { t.visible = false; continue; }
@@ -406,7 +414,7 @@ async function initScene() {
     sparks(b.c.x, L.floorY - b.top, C.mint);
   }
   function drawBeam(p) {
-    const b = bars[0], x = b.c.x, y0 = L.floorY - b.top - b.label - 8, h = (y0 + 10) * p;
+    const b = bars[0], x = b.c.x, y0 = L.floorY - b.top - b.label - 6, h = (y0 + 10) * p;
     beam.clear().rect(x - 9, y0 - h, 18, h).fill({ color: C.mint, alpha: 0.18 }).rect(x - 2.5, y0 - h, 5, h).fill({ color: C.white, alpha: 0.95 });
   }
   // real-time tween for the celebration: it does not follow the speed slider
@@ -419,7 +427,7 @@ async function initScene() {
   function placeCrown() {
     if (!crown || !bars[0]) return;
     const half = crown.baseW / 2 + 14;
-    crown.position.set(Math.min(Math.max(bars[0].c.x, half), L.W - half), Math.max(42, L.floorY - bars[0].top - bars[0].label - 56));
+    crown.position.set(Math.min(Math.max(bars[0].c.x, half), L.W - half), Math.max(42, L.floorY - bars[0].top - bars[0].label - crown.baseH / 2 - 22));
   }
   function ring(x, y, color, to, dur, width = 4) {
     const r = new PIXI.Graphics().circle(0, 0, 20).stroke({ width, color });
@@ -431,7 +439,7 @@ async function initScene() {
       if (!champ) return;
       sfx.pop();
       const c = PAL[Math.floor(Math.random() * 4)];
-      emit(x, y, { count: 46, colors: [c, C.white, c], speed: 430, gravity: 260, drag: 1.4, life: 1.1, size: 0.32 });
+      emit(x, y, { count: LITE ? 24 : 46, colors: [c, C.white, c], speed: 430, gravity: 260, drag: 1.4, life: 1.1, size: 0.32 });
       ring(x, y, c, 4, 0.6, 2);
     }, delay);
   }
@@ -464,17 +472,18 @@ async function initScene() {
     const f2 = new F.ShockwaveFilter({ center: { x: p.x, y: p.y }, amplitude: 60, wavelength: 220, speed: 1100, brightness: 1.4, radius: 1400, time: 0 });
     waves.push({ f: f2, t: -0.12, max: 1.4 }); applyFilters();
     [C.white, C.mint, C.cyan, C.mag, C.blue].forEach((c, i) => setTimeout(() => ring(p.x, p.y, c, 16 + i * 4, 0.9 + i * 0.1, 6 - i), i * 70));
-    emit(p.x, p.y, { count: 170, colors: PAL, speed: 1000, gravity: 520, drag: 1.5, life: 1.6, size: 0.55 });
-    emit(p.x, p.y, { count: 46, colors: [C.mint, C.cyan, C.white], speed: 1300, gravity: 700, drag: 1.2, life: 1.4, size: 0.9, shard: true });
-    emit(p.x, L.floorY, { count: 60, colors: [C.cyan, C.mint], speed: 650, gravity: 900, drag: 1.8, life: 0.9, size: 0.35, dir: -Math.PI / 2, spread: Math.PI * 0.9 });
+    emit(p.x, p.y, { count: LITE ? 80 : 170, colors: PAL, speed: 1000, gravity: 520, drag: 1.5, life: 1.6, size: 0.55 });
+    emit(p.x, p.y, { count: LITE ? 22 : 46, colors: [C.mint, C.cyan, C.white], speed: 1300, gravity: 700, drag: 1.2, life: 1.4, size: 0.9, shard: true });
+    emit(p.x, L.floorY, { count: LITE ? 30 : 60, colors: [C.cyan, C.mint], speed: 650, gravity: 900, drag: 1.8, life: 0.9, size: 0.35, dir: -Math.PI / 2, spread: Math.PI * 0.9 });
     rt(b.c.scale, { x: 1, y: 1, duration: 0.9, ease: 'elastic.out(1.1, 0.35)' });
     others.forEach((o) => rt(o.c, { alpha: 0.55, duration: 1.2, delay: 0.5 }));
     // 3. the beam and the crown
     beam = new PIXI.Graphics(); beam.blendMode = 'add'; fxLayer.addChild(beam);
     const s = { p: 0 };
     rt(s, { p: 1, duration: 0.45, ease: 'power3.out', onUpdate: () => drawBeam(s.p) });
-    crown = new PIXI.Text({ text: 'הכי מהיר', style: { fontFamily: 'Rubik, sans-serif', fontSize: 40, fontWeight: '900', fill: C.mint, stroke: { color: 0x1c091b, width: 7 } } });
-    crown.anchor.set(0.5); crown.baseW = crown.width; crown.scale.set(0); ptrLayer.addChild(crown); placeCrown();
+    const cs = L.W < 600 ? 28 : 40;
+    crown = new PIXI.Text({ text: 'הכי מהיר', style: { fontFamily: 'Rubik, sans-serif', fontSize: cs, fontWeight: '900', fill: C.mint, stroke: { color: 0x1c091b, width: cs / 6 } } });
+    crown.anchor.set(0.5); crown.baseW = crown.width; crown.baseH = crown.height; crown.scale.set(0); ptrLayer.addChild(crown); placeCrown();
     rt(crown.scale, { x: 1, y: 1, duration: 0.8, delay: 0.1, ease: 'elastic.out(1.2, 0.4)' });
     // 4. fireworks keep going while the answer shows up
     for (let i = 0; i < 5; i++) firework(L.W * (0.15 + Math.random() * 0.7), 60 + Math.random() * Math.max(60, L.floorY * 0.4), 380 + i * 260);
@@ -485,8 +494,9 @@ async function initScene() {
     for (const d of dust) { d.g.x += d.vx; d.g.y += d.vy; if (d.g.y < -5) { d.g.y = L.H + 5; d.g.x = Math.random() * L.W; } }
     if (shakeAmt > 0.15) {
       world.x = (Math.random() - 0.5) * 2 * shakeAmt; world.y = (Math.random() - 0.5) * 2 * shakeAmt;
+      if (!rgbOn) { rgbOn = true; applyFilters(); }
       rgb.redX = shakeAmt * 0.5; rgb.blueX = -shakeAmt * 0.5; shakeAmt *= Math.pow(0.86, dt * 60);
-    } else if (shakeAmt) { shakeAmt = 0; world.x = 0; world.y = 0; rgb.redX = 0; rgb.blueX = 0; }
+    } else if (shakeAmt) { shakeAmt = 0; world.x = 0; world.y = 0; rgb.redX = 0; rgb.blueX = 0; rgbOn = false; applyFilters(); }
     if (waves.length) {
       for (const w of waves) { w.t += dt; w.f.time = Math.max(0, w.t); }
       const before = waves.length; waves = waves.filter((w) => w.t < (w.max || 0.9)); if (waves.length !== before) applyFilters();
@@ -504,8 +514,9 @@ async function initScene() {
       winGlow.ellipse(x, L.floorY, L.bw * 1.7, 11).fill({ color: C.mint, alpha: 0.55 * pulse });
       winGlow.roundRect(x - L.bw * 0.95, L.floorY - h, L.bw * 1.9, h, 8).fill({ color: C.mint, alpha: 0.1 * pulse });
       emberT += dt;
-      while (emberT > 0.05) {
-        emberT -= 0.05;
+      const every = LITE ? 0.1 : 0.05;
+      while (emberT > every) {
+        emberT -= every;
         emit(x + (Math.random() - 0.5) * L.bw, L.floorY - Math.random() * champ.top, { count: 1, colors: [C.mint, C.cyan], speed: 50, gravity: -140, drag: 0.6, life: 1.3, size: 0.22, dir: -Math.PI / 2, spread: 1 });
       }
     }

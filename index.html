@@ -59,7 +59,7 @@ code{font-family:var(--mono);font-size:.92em;color:var(--mint)}
 #scene{position:absolute;inset:0;direction:ltr}
 #scene canvas{display:block}
 .hud{position:absolute;inset-inline:16px;top:16px;display:flex;flex-direction:column;gap:6px;pointer-events:none}
-.hud .msg{font-size:18px;font-weight:500;max-width:640px;text-shadow:0 2px 10px #000}
+.hud .msg{font-size:18px;font-weight:500;max-width:640px;text-shadow:0 2px 10px #000,0 0 3px #000,0 0 6px #1C091B}
 .hud .cnt{font:400 13px var(--mono);color:var(--muted)}
 .ctl{position:absolute;inset-inline:16px;bottom:14px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
 .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--muted)}
@@ -104,7 +104,8 @@ pre.code span.on{background:rgba(40,218,215,.16);color:#fff;box-shadow:inset 3px
 .ptab{display:grid;grid-template-columns:auto auto 1fr;gap:4px 14px;font:400 13px var(--mono);direction:ltr}
 .ptab b{color:var(--cyan);font-weight:700}
 @media(min-width:901px){.stage{position:sticky;top:0;align-self:start;height:calc(100vh - 73px)}}
-@media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr)}.panel{border:0}.stage{min-height:480px}}
+@media(max-width:900px){.hero{grid-template-columns:minmax(0,1fr)}.panel{border:0}.stage{min-height:560px}}
+@media(max-width:600px){.hud{inset-inline:12px;top:12px}.hud .msg{font-size:15px;line-height:1.4}.legend{gap:10px;font-size:12px}.ctl{inset-inline:12px;gap:8px}.speed input{width:90px}}
 @media(prefers-reduced-motion:reduce){.drawer{transition:none}}
 </style>
 </head>
