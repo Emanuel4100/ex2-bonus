@@ -1,0 +1,454 @@
+// huji-bus app: UI, the 2D laser scene (PixiJS) and the flow of one search.
+import { loadSorter, planQuickSort, SortType } from './engine.js';
+import { upcoming } from './schedule.js';
+
+const CAMPUS = { givat: 'גבעת רם', scopus: 'הר הצופים', ein: 'עין כרם' };
+const KEYS = Object.keys(CAMPUS);
+const CODE = [
+  'void bus_quick_sort(BusLine *start, BusLine *end, SortType t) {',
+  '  if (start >= end) return;',
+  '  BusLine *pivot = partition(start, end, t);',
+  '  if (pivot > start) bus_quick_sort(start, pivot - 1, t);',
+  '  bus_quick_sort(pivot + 1, end, t);',
+  '}',
+  '',
+  'BusLine *partition(BusLine *start, BusLine *end, SortType t) {',
+  '  BusLine *pivot = end;',
+  '  int pivot_key = get_key(pivot, t);   /* duration */',
+  '  BusLine *low = start;',
+  '  for (BusLine *curr = start; curr < end; curr++) {',
+  '    if (get_key(curr, t) < pivot_key) {',
+  '      swap_lines(low, curr);',
+  '      low++;',
+  '    }',
+  '  }',
+  '  swap_lines(low, pivot);',
+  '  return low;',
+  '}'
+];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = (x) => String(x).padStart(2, '0');
+const hhmm = (m) => pad(Math.floor(m / 60) % 24) + ':' + pad(m % 60);
+const stopName = (s) => s.replace(/''/g, '"');
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let DATA = null, SORTER = null;
+const addr = (i) => '0x' + (SORTER ? SORTER.address(i) : 0x1000 + i * 36).toString(16).toUpperCase();
+
+const st = { from: 'givat', to: 'scopus', day: null, custom: null, running: false, skip: false, speed: 1, items: [], cmp: 0, swp: 0, verified: null };
+
+/* ---------- laser sounds, synthesized with Web Audio ---------- */
+/* ---------- laser sounds, synthesized with Web Audio ---------- */
+const sfx = {
+  ctx: null, out: null, on: true,
+  init() {
+    try {
+      if (!this.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        this.ctx = new AC();
+        this.out = this.ctx.createGain(); this.out.gain.value = 0.4;
+        const comp = this.ctx.createDynamicsCompressor();
+        this.out.connect(comp); comp.connect(this.ctx.destination);
+      }
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+    } catch (e) { /* no audio */ }
+  },
+  ok() { return this.on && !st.skip && this.ctx && this.ctx.state === 'running'; },
+  tone(type, f0, f1, dur, vol, delay = 0) {
+    const c = this.ctx, t = c.currentTime + delay, o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(this.out); o.start(t); o.stop(t + dur + 0.03);
+  },
+  noise(dur, f0, f1, vol) {
+    const c = this.ctx, t = c.currentTime, len = Math.floor(c.sampleRate * dur), buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const s = c.createBufferSource(), bp = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = buf; bp.type = 'bandpass'; bp.Q.value = 3;
+    bp.frequency.setValueAtTime(f0, t); bp.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(bp); bp.connect(g); g.connect(this.out); s.start(t);
+  },
+  laser(hit) { if (!this.ok()) return; const p = hit ? 1 : 0.62; this.tone('sawtooth', 2400 * p, 160 * p, 0.2, 0.2); this.tone('square', 1200 * p, 80 * p, 0.17, 0.07); },
+  swap() { if (!this.ok()) return; this.noise(0.3, 280, 3200, 0.3); this.tone('triangle', 260, 880, 0.22, 0.12); },
+  thud() { if (!this.ok()) return; this.tone('sine', 150, 36, 0.38, 0.55); this.noise(0.16, 900, 180, 0.18); },
+  fix() { if (!this.ok()) return; this.tone('square', 1320, 1320, 0.06, 0.05); this.tone('square', 1760, 1760, 0.08, 0.045, 0.055); },
+  win() { if (!this.on || !this.ctx || this.ctx.state !== 'running') return; [523, 659, 784, 1047].forEach((f, i) => this.tone('square', f, f, 0.14, 0.09, i * 0.09)); this.tone('sawtooth', 260, 2600, 0.6, 0.12, 0.36); }
+};
+
+
+/* ---------- time ---------- */
+function today() { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
+function nowMin() { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); }
+function depMin() { return st.custom ?? nowMin(); }
+const isoDay = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const fmtYmd = (s) => `${s.slice(6, 8)}.${s.slice(4, 6)}.${s.slice(0, 4)}`;
+
+function candidates() {
+  if (!DATA) return [];
+  return upcoming(DATA, st.from, st.to, st.day, depMin()).map((b, i) => ({
+    // BusLine fields: name (a unique label for the memory cell), distance, duration (= wait + ride), frequency.
+    name: `${b.line}#${i}`, distance: b.km, duration: b.total, frequency: b.every,
+    ...b
+  }));
+}
+
+/* ---------- panel ---------- */
+function chips(el, key) {
+  el.innerHTML = KEYS.map((k) => `<button type="button" class="chip" data-k="${k}" aria-pressed="${st[key] === k}" ${key === 'to' && st.from === k ? 'disabled' : ''}>${esc(CAMPUS[k])}</button>`).join('');
+}
+function renderChips() {
+  if (st.from === st.to) st.to = KEYS.find((k) => k !== st.from);
+  chips($('from'), 'from');
+  chips($('to'), 'to');
+}
+function renderBoard(done) {
+  $('board').innerHTML = st.items.map((it, i) => `
+    <div class="row ${done && i === 0 ? 'win' : ''} ${it.hot ? 'hot' : ''}">
+      <div class="badge">${esc(it.line)}</div>
+      <div class="t">יוצא <b>${hhmm(it.dep)}</b> (בעוד ${it.wait}′) · נסיעה ${it.ride}′ · מגיע <b>${hhmm(it.arr)}</b><span class="stop">מ${esc(stopName(it.stop))}</span></div>
+      <div class="tot">${it.total}′<small>${done ? (i === 0 ? 'הכי מהיר' : '#' + (i + 1)) : 'סה״כ'}</small></div>
+    </div>`).join('') || `<p class="empty">${esc(emptyText())}</p>`;
+}
+function emptyText() {
+  if (!DATA) return 'טוען את לוחות הזמנים...';
+  return `אין אוטובוסים מ${CAMPUS[st.from]} ל${CAMPUS[st.to]} בשעתיים הקרובות. בשבת ובלילה אין תחבורה ציבורית. נסו שעה או יום אחרים.`;
+}
+function renderAnswer(show) {
+  const a = $('answer');
+  a.classList.toggle('on', show && st.items.length > 0);
+  if (!show || !st.items.length) return;
+  const w = st.items[0];
+  $('ansLine').textContent = 'קו ' + w.line;
+  $('ansSub').textContent = `יוצא ב-${hhmm(w.dep)} (בעוד ${w.wait} דק׳) מהתחנה ${stopName(w.stop)}, ומגיע ל${CAMPUS[st.to]} ב-${hhmm(w.arr)}. ${w.total} דקות בסך הכול.`;
+}
+function tick() {
+  const d = new Date();
+  $('clock').textContent = st.custom === null ? pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()) : hhmm(st.custom);
+  $('clockNote').textContent = st.custom === null && isoDay(st.day) === isoDay(today()) ? 'עכשיו' : 'זמן שבחרתם';
+}
+
+/* ---------- info drawer ---------- */
+const view = { s: 0, e: 0, low: null, curr: null, pivot: null, line: -1, fixed: new Set() };
+function renderDrawer() {
+  $('code').innerHTML = CODE.map((c, i) => `<span class="${i === view.line ? 'on' : ''}">${esc(c) || ' '}</span>`).join('');
+  $('mem').innerHTML = st.items.map((it, i) => {
+    const tags = ['low', 'curr', 'pivot'].filter((p) => view[p] === i).join(' ');
+    const cls = view.fixed.has(i) ? 'fx' : (i >= view.s && i <= view.e ? 'seg' : '');
+    return `<div class="cell ${cls}">${addr(i)}<b>${esc(it.line)}</b>${it.total}′<span class="tg">${tags}</span></div>`;
+  }).join('');
+  const rows = [['start', view.s], ['end', view.e], ['low', view.low], ['curr', view.curr], ['pivot', view.pivot]];
+  $('ptab').innerHTML = rows.map(([k, v]) => `<b>${k}</b><span>${v === null ? '—' : addr(v)}</span><span>${v === null ? '' : 'start + ' + v + (st.items[v] ? '  (' + esc(st.items[v].line) + ')' : '')}</span>`).join('');
+  $('verify').textContent = st.verified === null ? 'עוד לא רץ מיון.' : st.verified ? 'כל partition וכל המיון הסופי תואמים בדיוק לקוד ה-C.' : 'נמצא הבדל בין האנימציה לקוד ה-C!';
+  $('verify').className = 'vf ' + (st.verified === false ? 'bad' : '');
+}
+function setDrawer(open) {
+  $('drawer').classList.toggle('open', open);
+  $('drawer').setAttribute('aria-hidden', String(!open));
+  $('infoBtn').setAttribute('aria-expanded', String(open));
+  if (open) $('closeBtn').focus();
+}
+
+function message(ev) {
+  const it = st.items, nm = (i) => 'קו ' + it[i].line, tm = (i) => it[i].total + '′';
+  switch (ev.t) {
+    case 'call': return `ממיינים את התאים ${ev.s} עד ${ev.e}`;
+    case 'part': return `ה-pivot הוא ${nm(ev.e)} (${tm(ev.e)}). כל אוטובוס שמגיע לפניו יעבור לפניו.`;
+    case 'cmp': return `${nm(ev.curr)} (${tm(ev.curr)}) מול ה-pivot (${tm(ev.pivot)}): ${ev.less ? 'מגיע קודם, עובר קדימה' : 'לא מגיע קודם, נשאר'}`;
+    case 'swap': return ev.a === ev.b ? 'low ו-curr מצביעים על אותו תא, ההחלפה לא מזיזה כלום' : `מחליפים בזיכרון את ${nm(ev.a)} ואת ${nm(ev.b)}`;
+    case 'pswap': return `ה-pivot ${nm(ev.b)} נכנס למקום הקבוע שלו, תא ${ev.a}`;
+    case 'fix': return `${nm(ev.i)} במקום הסופי שלו`;
+    case 'done': return `סיימנו: ${st.cmp} השוואות ו-${st.swp} החלפות. ${nm(0)} יביא אותך הכי מהר.`;
+  }
+  return '';
+}
+
+/* ---------- 2D scene: PixiJS + glow and shockwave filters ---------- */
+let S = null;
+async function initScene() {
+  const PIXI = await import('pixi.js');
+  const F = await import('pixi-filters');
+  const host = $('scene');
+  const app = new PIXI.Application();
+  await app.init({ resizeTo: host, background: '#1C091B', antialias: true, resolution: Math.min(devicePixelRatio, 2), autoDensity: true });
+  host.appendChild(app.canvas);
+  const C = { cyan: 0x28dad7, mint: 0x60f8cd, blue: 0x2a1dfb, mag: 0xc100c4, line: 0x45224a, muted: 0xc2aec6, white: 0xffffff };
+
+  const bgLayer = new PIXI.Container(), world = new PIXI.Container();
+  app.stage.addChild(bgLayer, world);
+  const floorLayer = new PIXI.Container(), barLayer = new PIXI.Container(), fxLayer = new PIXI.Container(), ptrLayer = new PIXI.Container();
+  world.addChild(floorLayer, barLayer, fxLayer, ptrLayer);
+  const grid = new PIXI.Graphics(); bgLayer.addChild(grid);
+  const dust = [];
+  for (let i = 0; i < 70; i++) {
+    const g = new PIXI.Graphics().circle(0, 0, Math.random() * 1.5 + 0.4).fill({ color: i % 3 ? C.mint : C.cyan, alpha: 0.5 });
+    g.x = Math.random() * 2000; g.y = Math.random() * 1200;
+    dust.push({ g, vx: (Math.random() - 0.5) * 0.15, vy: -Math.random() * 0.25 - 0.05 });
+    bgLayer.addChild(g);
+  }
+  const floor = new PIXI.Graphics(), seg = new PIXI.Graphics(), pivotGlow = new PIXI.Graphics();
+  floorLayer.addChild(seg, floor, pivotGlow);
+  const addrs = [];
+
+  const bloom = new F.AdvancedBloomFilter({ threshold: 0.32, bloomScale: 1.15, brightness: 1, blur: 7, quality: 6 });
+  const rgb = new F.RGBSplitFilter({ red: { x: 0, y: 0 }, green: { x: 0, y: 0 }, blue: { x: 0, y: 0 } });
+  let waves = [];
+  const applyFilters = () => { app.stage.filters = [bloom, rgb, ...waves.map((w) => w.f)]; };
+  app.stage.filterArea = app.screen;
+  applyFilters();
+
+  let bars = [], n = 0, L = {}, beam = null, shakeAmt = 0, pivotIdx = null;
+  const txt = (s, size, color, family, weight) => { const t = new PIXI.Text({ text: s, style: { fontFamily: family, fontSize: size, fill: color, fontWeight: weight } }); t.anchor.set(0.5); return t; };
+  function tagBox(label, bg, fg) {
+    const c = new PIXI.Container(), t = txt(label, 12, fg, 'JetBrains Mono, monospace', '700');
+    const w = t.width + 16, g = new PIXI.Graphics().roundRect(-w / 2, -11, w, 22, 6).fill({ color: bg });
+    c.addChild(g, t); c.visible = false; ptrLayer.addChild(c); return c;
+  }
+  const tags = { low: tagBox('low', C.blue, C.white), curr: tagBox('curr', C.cyan, 0x1c091b), pivot: tagBox('pivot', C.mag, C.white) };
+
+  function metrics() {
+    const W = app.screen.width, H = app.screen.height, floorY = H - 190;
+    const sw = Math.min(120, (W - 60) / Math.max(n, 1));
+    return { W, H, floorY, sw, bw: Math.max(16, sw * 0.5), maxH: Math.max(90, floorY - 150) };
+  }
+  const slotX = (i) => L.W / 2 + (i - (n - 1) / 2) * L.sw;
+  function drawBackdrop() {
+    grid.clear();
+    for (let x = (L.W % 44) / 2; x < L.W; x += 44) grid.moveTo(x, 0).lineTo(x, L.H);
+    for (let y = L.floorY % 44; y < L.H; y += 44) grid.moveTo(0, y).lineTo(L.W, y);
+    grid.stroke({ width: 1, color: C.line, alpha: 0.35 });
+    floor.clear().moveTo(0, L.floorY).lineTo(L.W, L.floorY).stroke({ width: 2, color: C.cyan, alpha: 0.9 });
+    addrs.forEach((t) => t.destroy()); addrs.length = 0;
+    if (L.sw >= 62) for (let i = 0; i < n; i++) { const t = txt(addr(i), 10, C.muted, 'JetBrains Mono, monospace', '400'); t.position.set(slotX(i), L.floorY + 16); floorLayer.addChild(t); addrs.push(t); }
+  }
+  function drawBar(b) {
+    const k = L.maxH / Math.max(1, ...bars.map((x) => x.item.total));
+    const wh = b.item.wait * k, rh = b.item.ride * k, w = L.bw, fixed = b.fixed;
+    const rc = fixed ? C.mint : C.cyan;
+    b.wait.clear().rect(-w / 2, -wh, w, wh).fill({ color: C.blue, alpha: 0.35 }).stroke({ width: 1.5, color: C.blue });
+    b.ride.clear().rect(-w / 2, -wh - rh, w, rh).fill({ color: rc, alpha: fixed ? 0.3 : 0.16 }).stroke({ width: 2, color: rc });
+    b.cap.clear().rect(-w / 2, -wh - rh - 2, w, 3).fill({ color: C.white });
+    b.num.position.set(0, -wh - rh - 36); b.num.style.fill = fixed ? C.mint : C.white;
+    b.sub.position.set(0, -wh - rh - 16); b.sub.text = L.sw >= 92 ? `${b.item.wait}+${b.item.ride}=${b.item.total}′` : `${b.item.total}′`; b.sub.visible = L.sw >= 40;
+    b.top = wh + rh;
+  }
+  function layout() {
+    L = metrics(); drawBackdrop();
+    bars.forEach((b, i) => { b.c.position.set(slotX(i), L.floorY); drawBar(b); });
+    if (beam) drawBeam(1);
+  }
+  function build(items) {
+    bars.forEach((b) => b.c.destroy({ children: true }));
+    if (beam) { beam.destroy(); beam = null; }
+    seg.clear(); pivotIdx = null; Object.values(tags).forEach((t) => { t.visible = false; });
+    n = items.length;
+    bars = items.map((it) => {
+      const c = new PIXI.Container(), wait = new PIXI.Graphics(), ride = new PIXI.Graphics(), cap = new PIXI.Graphics();
+      const num = txt(it.line, n > 8 ? 17 : 20, C.white, 'Rubik, sans-serif', '900');
+      const sub = txt(`${it.wait}+${it.ride}=${it.total}′`, 11, C.muted, 'JetBrains Mono, monospace', '400');
+      c.addChild(wait, ride, cap, num, sub); barLayer.addChild(c);
+      return { c, wait, ride, cap, num, sub, item: it, fixed: false, top: 0 };
+    });
+    layout();
+  }
+  app.renderer.on('resize', () => { layout(); pointers(lastEv); });
+
+  const D = (s) => (st.skip || reduced ? 0 : s / st.speed);
+  const wait = (s) => new Promise((res) => setTimeout(res, D(s) * 1000));
+  const to = (obj, vars) => new Promise((res) => {
+    if (!window.gsap || D(vars.duration || 0.3) === 0) { for (const key in vars) if (key in obj) obj[key] = vars[key]; if (vars.onUpdate) vars.onUpdate(); return res(); }
+    gsap.to(obj, Object.assign({}, vars, { duration: D(vars.duration || 0.3), onComplete: res }));
+  });
+  const shake = (a) => { if (!reduced && !st.skip) shakeAmt = Math.max(shakeAmt, a); };
+  function wave(x, y, amp, color) {
+    if (reduced || st.skip) return;
+    const f = new F.ShockwaveFilter({ center: { x, y }, amplitude: amp, wavelength: 110, speed: 700, brightness: 1.2, radius: 380, time: 0 });
+    waves.push({ f, t: 0 }); applyFilters();
+    const ring = new PIXI.Graphics().circle(0, 0, 20).stroke({ width: 3, color });
+    ring.position.set(x, y); ring.blendMode = 'add'; fxLayer.addChild(ring);
+    to(ring.scale, { x: 5, y: 5, duration: 0.5, ease: 'power2.out' }); to(ring, { alpha: 0, duration: 0.5 }).then(() => ring.destroy());
+  }
+  function sparks(x, y, color) {
+    if (st.skip) return;
+    for (let i = 0; i < 12; i++) {
+      const p = new PIXI.Graphics().circle(0, 0, 2.2).fill({ color });
+      p.position.set(x, y); p.blendMode = 'add'; fxLayer.addChild(p);
+      const a = Math.random() * Math.PI * 2, r = 18 + Math.random() * 30;
+      to(p, { x: x + Math.cos(a) * r, y: y + Math.sin(a) * r, alpha: 0, duration: 0.45, ease: 'power2.out' }).then(() => p.destroy());
+    }
+  }
+  function laser(a, b, color, life, width = 3) {
+    const g = new PIXI.Graphics(); g.blendMode = 'add'; fxLayer.addChild(g);
+    const s = { p: 0, a: 1 };
+    const draw = () => {
+      const x = a.x + (b.x - a.x) * s.p, y = a.y + (b.y - a.y) * s.p;
+      g.clear();
+      g.moveTo(a.x, a.y).lineTo(x, y).stroke({ width: width * 5, color, alpha: 0.18 * s.a });
+      g.moveTo(a.x, a.y).lineTo(x, y).stroke({ width: width * 2, color, alpha: 0.8 * s.a });
+      g.moveTo(a.x, a.y).lineTo(x, y).stroke({ width, color: C.white, alpha: s.a });
+      g.circle(a.x, a.y, width * 1.8).fill({ color: C.white, alpha: s.a });
+    };
+    return (async () => {
+      await to(s, { p: 1, duration: 0.16, ease: 'power2.out', onUpdate: draw });
+      sparks(b.x, b.y, color);
+      await wait(life);
+      await to(s, { a: 0, duration: 0.22, onUpdate: draw });
+      g.destroy();
+    })();
+  }
+  const topOf = (i) => ({ x: bars[i].c.x, y: L.floorY - bars[i].top - 3 });
+  let lastEv = null;
+  function pointers(ev) {
+    lastEv = ev;
+    if (!ev) return;
+    const live = ev.t !== 'done';
+    seg.clear();
+    if (live) {
+      const x0 = slotX(ev.s) - L.sw / 2 + 4, x1 = slotX(ev.e) + L.sw / 2 - 4;
+      seg.rect(x0, L.floorY - L.maxH - 60, x1 - x0, L.maxH + 60).fill({ color: C.cyan, alpha: 0.05 });
+      seg.rect(x0, L.floorY + 3, x1 - x0, 4).fill({ color: C.cyan, alpha: 0.7 });
+    }
+    pivotIdx = live ? ev.pivot : null;
+    const rowY = { low: 50, curr: 78, pivot: 106 };
+    for (const p of ['low', 'curr', 'pivot']) {
+      const v = ev[p], t = tags[p], show = live && v !== null && v !== undefined;
+      if (!show) { t.visible = false; continue; }
+      const x = slotX(v), y = L.floorY + rowY[p];
+      if (!t.visible) { t.position.set(x, y); t.visible = true; } else to(t, { x, y, duration: 0.22, ease: 'power2.out' });
+    }
+  }
+  async function swap(i, j, big) {
+    if (i === j) { await to(bars[i].c.scale, { x: 1.12, y: 1.04, duration: 0.1 }); await to(bars[i].c.scale, { x: 1, y: 1, duration: 0.12 }); return; }
+    const A = bars[i], B = bars[j], xa = slotX(j), xb = slotX(i);
+    big ? sfx.thud() : sfx.swap();
+    laser(topOf(i), topOf(j), big ? C.mag : C.blue, 0.2, 2);
+    await Promise.all([
+      to(A.c, { x: xa, duration: 0.55, ease: 'power3.inOut' }),
+      to(B.c, { x: xb, duration: 0.55, ease: 'power3.inOut' }),
+      (async () => { await to(A.c, { y: L.floorY - 46, duration: 0.27, ease: 'sine.out' }); await to(A.c, { y: L.floorY, duration: 0.28, ease: 'sine.in' }); })()
+    ]);
+    bars[i] = B; bars[j] = A;
+    shake(big ? 9 : 5);
+    wave((xa + xb) / 2, L.floorY - 20, big ? 26 : 14, big ? C.mag : C.blue);
+  }
+  function fix(i) {
+    const b = bars[i]; b.fixed = true; drawBar(b); sfx.fix();
+    sparks(b.c.x, L.floorY - b.top, C.mint);
+  }
+  function drawBeam(p) {
+    const b = bars[0], x = b.c.x, y0 = L.floorY - b.top - 44, h = (y0 + 10) * p;
+    beam.clear().rect(x - 9, y0 - h, 18, h).fill({ color: C.mint, alpha: 0.18 }).rect(x - 2.5, y0 - h, 5, h).fill({ color: C.white, alpha: 0.95 });
+  }
+  async function winner() {
+    const b = bars[0];
+    beam = new PIXI.Graphics(); beam.blendMode = 'add'; fxLayer.addChild(beam);
+    const s = { p: 0 };
+    sfx.win(); shake(9); wave(b.c.x, L.floorY - b.top, 34, C.mint);
+    await to(s, { p: 1, duration: 0.55, ease: 'power2.out', onUpdate: () => drawBeam(s.p) });
+    drawBeam(1);
+  }
+  app.ticker.add((tk) => {
+    const dt = tk.deltaMS / 1000;
+    for (const d of dust) { d.g.x += d.vx; d.g.y += d.vy; if (d.g.y < -5) { d.g.y = L.H + 5; d.g.x = Math.random() * L.W; } }
+    if (shakeAmt > 0.15) {
+      world.x = (Math.random() - 0.5) * 2 * shakeAmt; world.y = (Math.random() - 0.5) * 2 * shakeAmt;
+      rgb.redX = shakeAmt * 0.5; rgb.blueX = -shakeAmt * 0.5; shakeAmt *= 0.86;
+    } else if (shakeAmt) { shakeAmt = 0; world.x = 0; world.y = 0; rgb.redX = 0; rgb.blueX = 0; }
+    if (waves.length) {
+      for (const w of waves) { w.t += dt; w.f.time = w.t; }
+      const before = waves.length; waves = waves.filter((w) => w.t < 0.9); if (waves.length !== before) applyFilters();
+    }
+    pivotGlow.clear();
+    if (pivotIdx !== null && bars[pivotIdx]) {
+      const pulse = 0.75 + Math.sin(performance.now() / 120) * 0.25;
+      pivotGlow.ellipse(bars[pivotIdx].c.x, L.floorY, L.bw * 0.95, 7).fill({ color: C.mag, alpha: pulse });
+    }
+  });
+  async function play(ev) {
+    pointers(ev);
+    if (ev.t === 'part') { sfx.tone && sfx.ok() && sfx.tone('sine', 220, 440, 0.15, 0.08); await wait(0.5); }
+    else if (ev.t === 'call') await wait(0.25);
+    else if (ev.t === 'cmp') { sfx.laser(ev.less); shake(ev.less ? 2.5 : 1.2); await laser(topOf(ev.curr), topOf(ev.pivot), ev.less ? C.mint : C.mag, 0.3); }
+    else if (ev.t === 'swap') await swap(ev.a, ev.b, false);
+    else if (ev.t === 'pswap') await swap(ev.a, ev.b, true);
+    else if (ev.t === 'fix') { fix(ev.i); await wait(0.2); }
+    else if (ev.t === 'done') await winner();
+  }
+  S = { build, play };
+}
+
+
+/* ---------- flow ---------- */
+function refresh() {
+  if (st.running) return;
+  st.items = candidates();
+  st.verified = null;
+  Object.assign(view, { s: 0, e: Math.max(0, st.items.length - 1), low: null, curr: null, pivot: null, line: -1, fixed: new Set() });
+  renderChips(); renderBoard(false); renderAnswer(false); renderDrawer(); tick();
+  $('cnt').textContent = '';
+  $('go').disabled = !st.items.length;
+  $('msg').textContent = !DATA ? 'טוען את לוחות הזמנים...' : st.items.length
+    ? `${st.items.length} האוטובוסים הבאים מ${CAMPUS[st.from]} ל${CAMPUS[st.to]}, מסודרים לפי קו. כל עמוד הוא המתנה ועוד נסיעה.`
+    : 'אין אוטובוסים בשעתיים הקרובות.';
+  if (S) S.build(st.items);
+}
+async function run() {
+  sfx.init();
+  if (st.running || !st.items.length || !SORTER) return;
+  refresh();
+  st.running = true; st.skip = false; st.cmp = 0; st.swp = 0;
+  $('go').disabled = true;
+  if (matchMedia('(max-width: 900px)').matches) document.querySelector('.stage').scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+  const plan = planQuickSort(st.items, SORTER, SortType.DURATION);
+  for (const ev of plan.events) {
+    if (ev.t === 'cmp') st.cmp++;
+    if ((ev.t === 'swap' || ev.t === 'pswap') && ev.a !== ev.b) st.swp++;
+    if (ev.verified === false) st.verified = false;
+    Object.assign(view, { s: ev.s, e: ev.e, low: ev.low, curr: ev.curr, pivot: ev.pivot, line: ev.line });
+    $('msg').textContent = message(ev);
+    $('cnt').textContent = `השוואות ${st.cmp} · החלפות ${st.swp}` + (ev.t === 'fix' && ev.verified !== undefined ? (ev.verified ? ' · partition תואם ל-C' : ' · partition לא תואם ל-C!') : '');
+    st.items.forEach((x, i) => { x.hot = ev.t === 'cmp' && (i === ev.curr || i === ev.pivot); });
+    renderBoard(false); renderDrawer();
+    if (ev.t === 'done') st.skip = false;
+    if (S) await S.play(ev);
+    if (ev.t === 'swap' || ev.t === 'pswap') { const t = st.items[ev.a]; st.items[ev.a] = st.items[ev.b]; st.items[ev.b] = t; }
+    if (ev.t === 'fix') view.fixed.add(ev.i);
+  }
+  st.verified = plan.ok;
+  st.items.forEach((x) => { x.hot = false; });
+  renderBoard(true); renderAnswer(true); renderDrawer();
+  st.running = false; $('go').disabled = false;
+}
+
+$('from').addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (!b || st.running) return; st.from = b.dataset.k; refresh(); });
+$('to').addEventListener('click', (e) => { const b = e.target.closest('.chip'); if (!b || b.disabled || st.running) return; st.to = b.dataset.k; refresh(); });
+$('time').addEventListener('change', (e) => { if (st.running) return; const [h, m] = e.target.value.split(':').map(Number); if (Number.isFinite(h) && Number.isFinite(m)) { st.custom = h * 60 + m; refresh(); } });
+$('date').addEventListener('change', (e) => { if (st.running || !e.target.value) return; const [y, mo, d] = e.target.value.split('-').map(Number); st.day = new Date(y, mo - 1, d); refresh(); });
+$('nowBtn').addEventListener('click', () => { if (st.running) return; st.custom = null; st.day = today(); $('time').value = hhmm(nowMin()); $('date').value = isoDay(st.day); refresh(); });
+$('go').addEventListener('click', run);
+$('skip').addEventListener('click', () => { st.skip = true; });
+$('speed').addEventListener('input', (e) => { st.speed = Number(e.target.value); });
+$('snd').addEventListener('click', () => { sfx.on = !sfx.on; sfx.init(); $('snd').setAttribute('aria-pressed', String(sfx.on)); });
+$('infoBtn').addEventListener('click', () => setDrawer(!$('drawer').classList.contains('open')));
+$('closeBtn').addEventListener('click', () => { setDrawer(false); $('infoBtn').focus(); });
+$('drawer').addEventListener('keydown', (e) => { if (e.key === 'Escape') { setDrawer(false); $('infoBtn').focus(); } });
+
+st.day = today();
+$('time').value = hhmm(nowMin());
+$('date').value = isoDay(st.day);
+let lastMin = nowMin();
+setInterval(() => { tick(); if (st.custom === null && nowMin() !== lastMin) { lastMin = nowMin(); refresh(); } }, 1000);
+refresh();
+try {
+  const [data, sorter] = await Promise.all([fetch('data/trips.json').then((r) => r.json()), loadSorter('wasm/sort.wasm')]);
+  DATA = data; SORTER = sorter;
+  $('date').min = `${data.valid[0].slice(0, 4)}-${data.valid[0].slice(4, 6)}-${data.valid[0].slice(6)}`;
+  $('date').max = `${data.valid[1].slice(0, 4)}-${data.valid[1].slice(4, 6)}-${data.valid[1].slice(6)}`;
+  $('src').textContent = `לוחות הזמנים מנתוני ה-GTFS הפתוחים של משרד התחבורה, בתוקף ${fmtYmd(data.valid[0])} עד ${fmtYmd(data.valid[1])}. רק אוטובוסים, מתחנות עד 400 מטר מהקמפוס.`;
+  refresh();
+} catch (err) {
+  console.error(err);
+  $('msg').textContent = 'לא הצלחנו לטעון את לוחות הזמנים או את קוד ה-C.';
+}
+try { await initScene(); S.build(st.items); } catch (err) { console.error(err); $('fallback').style.display = 'grid'; }
