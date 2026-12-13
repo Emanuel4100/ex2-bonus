@@ -1,6 +1,7 @@
 // huji-bus app: UI, the 2D laser scene (PixiJS) and the flow of one search.
 import { loadSorter, planQuickSort, SortType } from './engine.js';
 import { routeOptions } from './schedule.js';
+import { RouteSearch, sameRoutes } from './routes.js';
 
 const CAMPUS = { givat: 'גבעת רם', scopus: 'הר הצופים', ein: 'עין כרם' };
 const KEYS = Object.keys(CAMPUS);
@@ -35,10 +36,10 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Phones and tablets: fewer routes on screen and lighter graphics, so it stays readable and smooth.
 const narrow = () => matchMedia('(max-width: 700px)').matches;
 const LITE = matchMedia('(max-width: 900px), (pointer: coarse)').matches;
-let DATA = null, SORTER = null;
+let DATA = null, SORTER = null, SEARCH = null;
 const addr = (i) => '0x' + (SORTER ? SORTER.address(i) : 0x1000 + i * 36).toString(16).toUpperCase();
 
-const st = { from: 'givat', to: 'scopus', day: null, custom: null, running: false, skip: false, speed: 3, items: [], cmp: 0, swp: 0, verified: null };
+const st = { from: 'givat', to: 'scopus', day: null, custom: null, running: false, skip: false, speed: 3, items: [], cmp: 0, swp: 0, verified: null, searchOk: null };
 
 /* ---------- laser sounds, synthesized with Web Audio ---------- */
 /* ---------- laser sounds, synthesized with Web Audio ---------- */
@@ -98,9 +99,20 @@ function depMin() { return st.custom ?? nowMin(); }
 const isoDay = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const fmtYmd = (s) => `${s.slice(6, 8)}.${s.slice(4, 6)}.${s.slice(0, 4)}`;
 
+// The routes come from the search in C (c/routes.c). The same search in JavaScript
+// (js/schedule.js) runs next to it, and the (i) panel says whether they agree.
+function search() {
+  const limit = narrow() ? 10 : 16, now = depMin();
+  const js = routeOptions(DATA, st.from, st.to, st.day, now, limit);
+  if (!SEARCH) { st.searchOk = null; return js; }
+  const c = SEARCH.options(st.from, st.to, st.day, now, limit);
+  st.searchOk = sameRoutes(c, js);
+  return c;
+}
+
 function candidates() {
   if (!DATA) return [];
-  return routeOptions(DATA, st.from, st.to, st.day, depMin(), narrow() ? 10 : 16).map((r, i) => ({
+  return search().map((r, i) => ({
     // BusLine fields: name (the route plus its cell number, so every cell is unique),
     // distance (km), duration (minutes from now until you arrive, the sort key),
     // frequency (minutes until the next bus of the same route).
@@ -179,8 +191,9 @@ function renderDrawer() {
   }).join('');
   const rows = [['start', view.s], ['end', view.e], ['low', view.low], ['curr', view.curr], ['pivot', view.pivot]];
   $('ptab').innerHTML = rows.map(([k, v]) => `<b>${k}</b><span>${v === null ? '—' : addr(v)}</span><span>${v === null ? '' : 'start + ' + v + (st.items[v] ? '  (' + esc(shortName(st.items[v])) + ')' : '')}</span>`).join('');
-  $('verify').textContent = st.verified === null ? 'עוד לא רץ מיון.' : st.verified ? 'כל partition וכל המיון הסופי תואמים בדיוק לקוד ה-C.' : 'נמצא הבדל בין האנימציה לקוד ה-C!';
-  $('verify').className = 'vf ' + (st.verified === false ? 'bad' : '');
+  const found = st.searchOk === null ? '' : st.searchOk ? 'חיפוש המסלולים ב-C תאם לגרסת ה-JavaScript. ' : 'נמצא הבדל בין החיפוש ב-C לגרסת ה-JavaScript! ';
+  $('verify').textContent = found + (st.verified === null ? 'עוד לא רץ מיון.' : st.verified ? 'כל partition וכל המיון הסופי תואמים בדיוק לקוד ה-C.' : 'נמצא הבדל בין האנימציה לקוד ה-C!');
+  $('verify').className = 'vf ' + (st.verified === false || st.searchOk === false ? 'bad' : '');
 }
 function setDrawer(open) {
   $('drawer').classList.toggle('open', open);
@@ -603,8 +616,10 @@ let lastMin = nowMin();
 setInterval(() => { tick(); if (st.custom === null && nowMin() !== lastMin) { lastMin = nowMin(); refresh(); } }, 1000);
 refresh();
 try {
-  const [data, sorter] = await Promise.all([fetch('data/trips.json').then((r) => r.json()), loadSorter('wasm/sort.wasm')]);
+  const [data, sorter, bin] = await Promise.all([fetch('data/trips.json').then((r) => r.json()), loadSorter('wasm/sort.wasm'),
+    fetch('data/timetable.bin').then((r) => r.arrayBuffer())]);
   DATA = data; SORTER = sorter;
+  try { SEARCH = new RouteSearch(sorter.ex, bin, data); } catch (err) { console.error(err); }
   $('date').min = `${data.valid[0].slice(0, 4)}-${data.valid[0].slice(4, 6)}-${data.valid[0].slice(6)}`;
   $('date').max = `${data.valid[1].slice(0, 4)}-${data.valid[1].slice(4, 6)}-${data.valid[1].slice(6)}`;
   $('src').textContent = `לוחות הזמנים מנתוני ה-GTFS הפתוחים של משרד התחבורה, בתוקף ${fmtYmd(data.valid[0])} עד ${fmtYmd(data.valid[1])}. רק אוטובוסים, מתחנות עד 400 מטר מהקמפוס.`;
