@@ -1,0 +1,16 @@
+# Mutants that survive although nothing is missing from the tests. tools/mutate.py
+# does not count them. Each line: file:line | the line as written | change | why no test can catch it
+#
+# Part A: the Ex2 code
+part_a/bus_lines/sort_bus_lines.c:12 | for (int i = 0; i < arr_len - 1; i++) { | < -> <= | Equivalent: one more pass of the outer loop, and its inner loop runs 0 times (j < arr_len - i - 1 = 0).
+part_a/bus_lines/sort_bus_lines.c:12 | for (int i = 0; i < arr_len - 1; i++) { | 1 -> 0 | Equivalent: the same extra pass with an empty inner loop.
+part_a/bus_lines/sort_bus_lines.c:12 | for (int i = 0; i < arr_len - 1; i++) { | - -> + | Equivalent: two extra passes, both with empty inner loops.
+part_a/bus_lines/sort_bus_lines.c:30 | return 0; | 0 -> 1 | Equivalent: the default of get_key. SortType has only DISTANCE, DURATION and FREQUENCY, so this line never runs.
+part_a/bus_lines/sort_bus_lines.c:35 | if (start >= end) { | >= -> > | Equivalent: when start == end the rest of partition runs its loop 0 times, swaps the pivot with itself and returns start, as before.
+part_a/bus_lines/sort_bus_lines.c:41 | for (BusLine *curr = start; curr < end; curr++) { | < -> <= | Equivalent: one more comparison, of the pivot with itself. It is not less than itself, so nothing is swapped.
+part_a/bus_lines/sort_bus_lines.c:52 | if (start >= end) { | >= -> > | Equivalent: when start == end, partition returns start and both recursive calls get an empty range.
+part_a/bus_lines/sort_bus_lines.c:56 | if (pivot > start) { | > -> >= | Equivalent: when pivot == start the extra call gets start > end and returns at once. (It forms the pointer start - 1, which C does not promise to allow, but nothing reads it.)
+part_a/bus_lines/test_bus_lines.c:12 | return 0; | 0 -> 1 | Equivalent: the default of line_field_value, called only with the three sort types.
+part_a/bus_lines/main.c:237 | free(lines); | delete statement | Only when run_tests fails, which needs malloc to fail for a copy right after the same-size malloc for the lines succeeded. A test cannot make that happen.
+part_a/bus_lines/main.c:238 | return EXIT_FAILURE; | delete statement | The same branch: only when run_tests fails.
+part_a/bus_lines/main.c:246 | return EXIT_SUCCESS; | delete statement | Equivalent: reaching the end of main returns 0 (C99 5.1.2.2.3), the same as EXIT_SUCCESS.
