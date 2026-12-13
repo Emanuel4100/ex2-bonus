@@ -2,7 +2,7 @@
 
 **קישור לסרטון:** [להשלים: קישור ל-YouTube]
 
-**קישור ל-Git:** https://github.com/Emanuel4100/huji-bus (חלק ג')
+**קישור ל-Git:** https://github.com/Emanuel4100/ex2-bonus (כל החלקים). האתר של חלק ג' עולה מ-https://github.com/Emanuel4100/huji-bus
 
 **האתר של חלק ג':** https://emanuel4100.github.io/huji-bus/
 
@@ -15,11 +15,17 @@
 | חלק | מה יש בו | איפה | טסטים |
 |---|---|---|---|
 | א' (חובה), שלבים א.1 עד א.8 | binding ב-ctypes לפונקציית פיבונאצ'י ב-C, כולל טיפול במקרי קצה (קלט שלילי, גלישה, טיפוסים) | `part_a/fib` | 56 |
-| א' (חובה), שלבים א.9 עד א.17 | binding ב-ctypes לקוד של תרגיל 2, תוכנית Python שמתנהגת בדיוק כמו תוכנית ה-C, וסקירת קוד | `part_a/bus_lines` | 194 |
+| א' (חובה), שלבים א.9 עד א.17 | binding ב-ctypes לקוד של תרגיל 2, תוכנית Python שמתנהגת בדיוק כמו תוכנית ה-C, וסקירת קוד | `part_a/bus_lines` | 201 |
 | ב' | כלי C נפרד שמציג את המצביעים בזמן ש-`bus_bubble_sort` ו-`bus_quick_sort` רצים, ובודק את עצמו מול הקוד האמיתי | `part_b` | 46 |
-| ג' | huji-bus: אתר שמוצא את המסלול המהיר ביותר באוטובוס בין קמפוסי האוניברסיטה, כולל מסלולים עם החלפה, עם ויזואליזציה של המיון | `part_c/huji-bus` | 23 + 11 |
+| ג' | huji-bus: אתר שמוצא את המסלול המהיר ביותר באוטובוס בין קמפוסי האוניברסיטה, כולל מסלולים עם החלפה, עם ויזואליזציה של המיון | `part_c/huji-bus` | 63 + 15 |
 
-בכל החלקים קוד ה-C של תרגיל 2 (`sort_bus_lines.c`, ‏`sort_bus_lines.h`, ‏`test_bus_lines.c`, ‏`main.c`) **לא שונה אף תו**.
+בכל החלקים קוד ה-C של תרגיל 2 (`sort_bus_lines.c`, ‏`sort_bus_lines.h`, ‏`test_bus_lines.c`, ‏`main.c`) **לא שונה אף תו**. `make test` בודק גם שהעותק בחלק ג' זהה לזה של חלק א'.
+
+על כל הפרויקט יחד, מהתיקייה הראשית:
+- `make test`: כל 381 הטסטים של שלושת החלקים.
+- `make valgrind`: כל תוכנית C (גם מקרי שגיאה, קלט שנגמר באמצע ו-3,000 שורות במקרה הגרוע של quick sort) רצה תחת valgrind: 34 ריצות, אפס דליפות ואפס שגיאות זיכרון.
+- `make mutate`: בדיקת מוטציות. `tools/mutate.py` שותל בקוד ה-C באג קטן אחד בכל פעם (גבול שזז באחד, אופרטור הפוך, מספר אחר, שורה שנמחקה), ובודק שלפחות טסט אחד נכשל. כל באג שעבר קיבל טסט חדש, או הסבר כתוב למה הוא לא משנה כלום (`tools/explained_mutants.txt`). הדוח ב-`docs/mutation.md`.
+- GitHub Actions מריץ את `make test` ואת `make valgrind` על כל push.
 
 ## 2. ההרחבה: huji-bus (חלק ג')
 
@@ -32,7 +38,7 @@
 - **אימות:** האנימציה משחזרת כל `partition` ב-JavaScript, ואז מריצה את ה-`partition` האמיתי של C על אותו זיכרון ובודקת שהתוצאה זהה. בסוף משווים גם למיון מלא של C. התוצאה מוצגת בחלון ה-(i).
 - **ויזואליזציה:** סצנה דו-ממדית ב-PixiJS עם קרני לייזר לכל השוואה, רעידות מסך, גלי הדף, צלילי לייזר שמסונתזים ב-Web Audio, ופיצוץ לאוטובוס הזוכה. כתובות הזיכרון שמוצגות הן הכתובות האמיתיות בזיכרון ה-WebAssembly.
 - **אפליקציה בטלפון:** אפשר להתקין את האתר כאפליקציה מ-Chrome או Brave (כפתור "התקנה כאפליקציה"). היא נפתחת במסך מלא, ו-service worker שומר עותק של האתר ושל לוחות הזמנים, כך שהיא עובדת גם בתחנה בלי קליטה.
-- **תובנה מסקירת הקוד:** אם מכניסים את המסלולים ממוינים לפי שעת יציאה, הם כמעט ממוינים גם לפי זמן הגעה, וזה המקרה הגרוע של quick sort עם pivot אחרון. לכן הם מסודרים לפי קו, כמו בשלט של תחנה.
+- **כמה עבודה עושה המיון:** בחלון ה-(i) רואים כמה השוואות עשה ה-quick sort, נמדד עם ה-`partition` של C, לעומת סדר לפי שעת יציאה, מערך שכבר ממוין, והמקרה הגרוע n(n−1)/2. בהתחלה ה-README טען שסדר לפי שעת יציאה הוא כמעט המקרה הגרוע. המדידה הראתה שזה לא נכון: ב-102 חיפושים, 2,564 השוואות בסדר לפי קו, 2,619 בסדר לפי שעת יציאה, והמקרה הגרוע הוא 5,069. הטענה תוקנה, ויש לזה טסט.
 
 פירוט מלא: `part_c/huji-bus/README.md`.
 
@@ -45,6 +51,12 @@
 ```
 ex2_bonus/
 ├── README.md                  הקובץ הזה
+├── AGENT_WORKFLOW.md          איך עבדנו עם סוכן הקוד: ההחלטות שלנו, הטעויות שלו שתפסנו, בטיחות
+├── CLAUDE.md                  הכללים שהסוכן עובד לפיהם בריפו הזה
+├── Makefile                   make test / valgrind / mutate על כל החלקים
+├── tools/                     mutate.py, explained_mutants.txt, valgrind_check.py
+├── docs/mutation.md           הדוח של בדיקת המוטציות
+├── .github/workflows/         CI: הטסטים ו-valgrind על כל push
 ├── part_a/
 │   ├── fib/                   fib.c (מקורי), fib_module.py (ctypes), main.py, טסטים, NOTES.md
 │   └── bus_lines/             קוד C של תרגיל 2 (מקורי), bus_lines.py (ctypes),
@@ -68,6 +80,13 @@ ex2_bonus/
 
 דרישות: Linux (נבדק על Ubuntu 24.04), ‏gcc, ‏Python 3 עם `pytest`. לחלק ג' צריך גם `wasmtime` (‏`pip install wasmtime`), ‏Node 20 ומעלה, ו-clang עם wasm-ld רק אם רוצים לקמפל מחדש את ה-WebAssembly.
 
+**הכל יחד** (מהתיקייה הראשית)
+```bash
+make test       # 381 טסטים
+make valgrind   # 34 ריצות תחת valgrind
+make mutate     # בדיקת מוטציות, בערך חצי שעה על 4 ליבות
+```
+
 **חלק א': פיבונאצ'י**
 ```bash
 cd part_a/fib
@@ -82,7 +101,7 @@ cd part_a/bus_lines
 make                          # בונה את sort_lines ואת libbuslines.so
 python3 sort_lines.py name    # התוכנית ב-Python (גם distance, duration, frequency, test)
 ./sort_lines name             # תוכנית ה-C המקורית, להשוואה
-make test                     # 194 טסטים
+make test                     # 201 טסטים
 ```
 
 **חלק ב': ויזואליזציה של מצביעים**
@@ -103,7 +122,7 @@ make test                                 # 46 טסטים
 ```bash
 cd part_c/huji-bus
 make serve      # ואז לפתוח http://localhost:8000
-make test       # 23 טסטים ב-pytest ו-11 ב-node
+make test       # 63 טסטים ב-pytest ו-15 ב-node
 make wasm       # מקמפל מחדש את sort_bus_lines.c ל-wasm/sort.wasm
 make data       # מוריד את ה-GTFS העדכני ובונה מחדש את data/trips.json
 ```
@@ -112,9 +131,9 @@ make data       # מוריד את ה-GTFS העדכני ובונה מחדש את 
 
 ## 5. קישור ל-Git
 
-https://github.com/Emanuel4100/huji-bus
+https://github.com/Emanuel4100/ex2-bonus
 
-המאגר מכיל את חלק ג', וממנו האתר עולה ל-GitHub Pages.
+המאגר מכיל את שלושת החלקים, עם כל ההיסטוריה. חלק ג' נמצא גם במאגר משלו, https://github.com/Emanuel4100/huji-bus, וממנו האתר עולה ל-GitHub Pages. בתיקייה `part_c/huji-bus` הוא מחובר כ-git subtree, כך שגם ההיסטוריה שלו נמצאת כאן.
 
 ## 6. קישור לסרטון
 
