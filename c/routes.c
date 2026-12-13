@@ -26,10 +26,12 @@ static int loaded = 0;
 static int n_services, n_legs, n_rows, n_pairs, n_direct, n_transfers, n_stops;
 static const int *services, *legs, *rows, *pairs, *direct, *transfers;
 
-/* Per search. */
+/* Per search. A leg gives up to two departures per row (today's trip, and yesterday's
+ * after midnight), but at most one option per row: the two copies of a row are 1440
+ * minutes apart, and an option must leave within HB_HORIZON_MIN minutes. */
 static unsigned char runs[HB_MAX_SERVICES], ran_before[HB_MAX_SERVICES];
 static Dep deps1[2 * HB_MAX_LEG_ROWS], deps2[2 * HB_MAX_LEG_ROWS];
-static Option options[2 * HB_MAX_LEG_ROWS];
+static Option options[HB_MAX_LEG_ROWS];
 static HbRoute found[HB_MAX_PAIR_ROUTES];
 static HbRoute out[HB_MAX_OUT];
 
@@ -148,8 +150,9 @@ static void active(int ymd, int wday, unsigned char *on) {
 
 /* Departures of one leg that run today, in time order. A trip of yesterday's service
  * that leaves after midnight (minute >= 1440) runs today at minute - 1440. Both lists
- * are already in order, so they are merged. Two departures with the same minute and
- * ride count once: the first one in the table (today's wins over yesterday's). */
+ * are already in order, so they are merged. When today's and yesterday's trips leave
+ * at the same minute with the same ride, both stay, today's first; every reader below
+ * keeps the first of equal departures. */
 static int todays(int leg, Dep *dst) {
   const int *first = rows + 5 * legs[2 * leg];
   int count = legs[2 * leg + 1], i = 0, j = 0, n = 0;
@@ -171,9 +174,6 @@ static int todays(int leg, Dep *dst) {
       i++;
     } else {
       j++;
-    }
-    if (n > 0 && dst[n - 1].dep == d.dep && dst[n - 1].ride == d.ride) {
-      continue;
     }
     dst[n++] = d;
   }

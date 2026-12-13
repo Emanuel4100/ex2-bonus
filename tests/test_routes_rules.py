@@ -7,11 +7,13 @@ timetables of test_routes_native.py do not do this: a check that was off by one,
 missing, still let every test pass, because reading one section too far stays inside
 the timetable buffer and AddressSanitizer cannot see it."""
 import random
+import struct
+import subprocess
 
 import pytest
 
-from test_routes_native import (ERR_MAGIC, ERR_NOT_LOADED, ERR_ORDER, ERR_QUERY, ERR_RANGE, ERR_SIZE, Native,
-                                timetable_ints)
+from test_routes_native import (ERR_MAGIC, ERR_NOT_LOADED, ERR_ORDER, ERR_QUERY, ERR_RANGE, ERR_SIZE, ROOT, Native,
+                                Wasm, timetable_ints)
 
 MAGIC, VERSION, HEADER = 0x54544248, 1, 10
 MAX_INTS, MAX_SERVICES, MAX_LEG_ROWS, MAX_PAIR_ROUTES, MAX_OUT = 1 << 18, 4096, 4096, 256, 64
@@ -93,7 +95,9 @@ def test_size_limits(lib):
     assert lib.load(ints, n=HEADER - 1) == ERR_SIZE
     assert lib.load(ints, n=MAX_INTS + 1) == ERR_SIZE
     assert lib.load(pack(tiny(), total=len(ints) + 1)) == ERR_SIZE
-    assert lib.load(ints + [0], n=len(ints) + 1) == ERR_SIZE   # one int that belongs to no section
+    assert lib.load(ints + [0], n=len(ints) + 1) == ERR_SIZE   # the header says one int less
+    # the header and the size agree, but the last int belongs to no section
+    assert lib.load(pack(tiny(), total=len(ints) + 1) + [0]) == ERR_SIZE
 
 
 def test_the_largest_timetable_that_fits(lib):
@@ -259,6 +263,90 @@ def test_a_failed_load_forgets_the_old_timetable(lib):
     assert lib.routes(0, 1, *MONDAY, 480, 16)[0] == 2
 
 
+# ---------------------------------------------------------------- found by mutation testing
+
+def test_nothing_is_loaded_before_the_first_load():
+    fresh = Wasm()  # a new instance, as when the page opens: no timetable yet
+    assert fresh.routes(0, 1, *MONDAY, 480, 16)[0] == ERR_NOT_LOADED
+
+
+def test_a_header_that_claims_more_than_the_buffer_holds(lib):
+    # header and sections agree on MAX_INTS + 1 ints, one more than the buffer has room for
+    t = {"services": [[127, 0, 0]], "legs": [], "rows": [], "pairs": [], "transfers": [], "stops": 0,
+         "direct": [[0, 0]] * ((MAX_INTS + 1 - HEADER - 3) // 2)}
+    ints = pack(t)
+    assert len(ints) == MAX_INTS + 1
+    assert lib.load(ints[:MAX_INTS], n=MAX_INTS + 1) == ERR_SIZE
+
+
+def test_every_entry_is_checked_with_its_own_width(lib):
+    # only the last direct line is wrong; a loop with the wrong step (1 or 3 ints
+    # instead of 2) would not look at it
+    assert lib.load(pack(changed(set_(["direct"], [[1, 0], [0, 1], [1, 1]])))) == 0
+    assert lib.load(pack(changed(set_(["direct"], [[1, 0], [0, 1], [1, 99]])))) == ERR_RANGE  # its leg
+    assert lib.load(pack(changed(set_(["direct"], [[1, 0], [0, 1], [-1, 1]])))) == ERR_RANGE  # its ref
+
+
+def test_the_services_end_where_the_next_section_begins(lib):
+    # no legs, so the first row comes right after the last service; its minute (480)
+    # would be a wrong weekday mask if the check of the services read one too far
+    t = changed(lambda t: t.update(legs=[], pairs=[[0, 1, 0, 0, 0, 0]], direct=[], transfers=[]))
+    assert lib.load(pack(t)) == 0
+
+
+def test_the_biggest_search_stays_inside_every_array(lib, tmp_path):
+    """MAX_SERVICES services, and two legs of MAX_LEG_ROWS rows that run today and,
+    after midnight, ran yesterday too: 2 * MAX_LEG_ROWS departures per leg, and all
+    MAX_LEG_ROWS of yesterday's leave in the first 90 minutes, so a search at 00:00 has
+    that many options. The build with AddressSanitizer stops at any access past an array."""
+    def leg():  # minutes 1440..1529 (00:00..01:29 of the next day), rides 10..55
+        return [[1440 + i // 46, 10 + i % 46, 5, MAX_SERVICES - 1, -1] for i in range(MAX_LEG_ROWS)]
+    t = {"services": [[0, 0, 0]] * (MAX_SERVICES - 1) + [[127, 20260101, 20271231]],
+         "legs": [[0, MAX_LEG_ROWS], [MAX_LEG_ROWS, MAX_LEG_ROWS]], "rows": leg() + leg(),
+         "pairs": [[0, 1, 0, 1, 0, 1]], "direct": [[7, 0]], "transfers": [[3, 0, 1, 5]], "stops": 0}
+    ints = pack(t)
+    path = tmp_path / "biggest.bin"
+    path.write_bytes(struct.pack(f"<{len(ints)}i", *ints))
+    queries = [(0, 1, *MONDAY, 0, 16), (0, 1, *MONDAY, 1439, 16)]
+    text = "".join(" ".join(map(str, q)) + "\n" for q in queries)
+    run = subprocess.run([ROOT / "build" / "routes_check", path], input=text, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr[-3000:]
+    assert lib.load(ints) == 0
+    expected = []
+    for q in queries:
+        n, routes = lib.routes(*q)
+        expected += [str(n)] + [" ".join(map(str, r)) for r in routes]
+    assert run.stdout.split("\n")[:-1] == expected
+    # at 00:00: yesterday's 00:00 bus, and the transfer to the 00:18 bus after a 5 minute walk
+    assert lib.routes(*queries[0]) == (2, [(0, 7, 0, 10, 10, 0, -1, 0, 5, -1, 1),
+                                           (1, 3, 0, 28, 10, 8, 18, 10, 10, -1, 1)])
+
+
+def merge_timetable():
+    """One line with today's trips at 00:30, 00:32, 00:34, 00:36, 00:38 and yesterday's
+    after-midnight trips (minute 1440 and on) at 00:31, 00:33, 00:36, 00:38."""
+    today, yesterday = 0, 1
+    rows = [[30, 10, 1, today, -1], [32, 10, 2, today, -1], [34, 10, 3, today, -1], [36, 10, 4, today, -1],
+            [38, 12, 5, today, -1], [1471, 10, 11, yesterday, -1], [1473, 10, 13, yesterday, -1],
+            [1476, 10, 16, yesterday, -1], [1478, 9, 18, yesterday, -1]]
+    return {"services": [[0b0000010, 20260101, 20271231], [0b0000001, 20260101, 20271231]],  # Monday, Sunday
+            "legs": [[0, len(rows)]], "rows": rows, "pairs": [[0, 1, 0, 1, 0, 0]], "direct": [[7, 0]],
+            "transfers": [], "stops": 0}
+
+
+def test_todays_and_yesterdays_trips_are_merged_in_time_order(lib):
+    t = merge_timetable()
+    assert lib.load(pack(t)) == 0
+    for now in range(25, 45):
+        query = (0, 1, *MONDAY, now, 16)
+        assert lib.routes(*query) == reference(t, *query), now
+    def first(now):  # dep, km10 and next of the route
+        r = lib.routes(0, 1, *MONDAY, now, 16)[1][0]
+        return r[2], r[8], r[10]
+    assert first(31) == (31, 11, 32)  # yesterday's 00:31, then today's 00:32
+    assert first(35) == (36, 4, 38)   # two trips at 00:36 with the same ride: today's (km10 4) is shown
+
+
 # ---------------------------------------------------------------- random small timetables vs a plain definition
 
 HORIZON, SLACK, MIN_TRANSFER, MAX_WAIT = 90, 20, 3, 40
@@ -335,9 +423,12 @@ def random_timetable(rng):
                 for _ in range(3)]
     rows, legs = [], []
     for _ in range(rng.randint(2, 5)):
-        base = rng.choice([0, 400, 1430])
-        leg = sorted([base + 5 * rng.randrange(30), 5 * rng.randrange(7), rng.randrange(50), rng.randrange(3),
-                      rng.randrange(-1, 3)] for _ in range(rng.randrange(14)))
+        # A leg mixes trips of the evening, of the morning and after midnight (minute 1440 and
+        # on, which ran yesterday), as a real line does, so that today's and yesterday's
+        # departures meet at the same minute. Some legs use 5-minute steps, for more ties.
+        step = rng.choice([1, 5])
+        leg = sorted([rng.choice([0, 400, 1430]) + step * rng.randrange(150 // step), 5 * rng.randrange(7),
+                      rng.randrange(50), rng.randrange(3), rng.randrange(-1, 3)] for _ in range(rng.randrange(14)))
         legs.append([len(rows), len(leg)])
         rows += leg
     direct, transfers, pairs = [], [], []
