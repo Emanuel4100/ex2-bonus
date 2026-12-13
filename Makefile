@@ -2,9 +2,14 @@
 #   make test       the tests of all three parts
 #   make valgrind   every C program under valgrind memcheck (needs valgrind)
 #   make mutate     mutation testing of the C code, report in docs/mutation.md (about 40 minutes)
-.PHONY: test test-a test-b test-c valgrind mutate clean
+.PHONY: test same-ex2 test-a test-b test-c valgrind mutate clean
 
-test: test-a test-b test-c
+test: same-ex2 test-a test-b test-c
+
+# Part C compiles its own copy of the Ex2 sort to WebAssembly: it must be the same file.
+same-ex2:
+	cmp part_a/bus_lines/sort_bus_lines.c part_c/huji-bus/c/sort_bus_lines.c
+	cmp part_a/bus_lines/sort_bus_lines.h part_c/huji-bus/c/sort_bus_lines.h
 
 test-a:
 	$(MAKE) -C part_a/fib test

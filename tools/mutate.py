@@ -118,6 +118,7 @@ class Mutant:
     target: str
     file: str
     line: int
+    col: int        # 1-based column of the change: a line can hold the same number twice
     line_text: str  # the line as written, trimmed
     change: str     # e.g. "< -> <="
     start: int
@@ -126,10 +127,13 @@ class Mutant:
     status: str = ""
     killed_by: str = ""
 
+    def where(self):
+        return f"{self.file}:{self.line}:{self.col}"
+
     def key(self):
-        """How tools/explained_mutants.txt names it. With the line number and its text,
-        an entry stops matching (and the mutant shows up again) if the code moves."""
-        return (f"{self.file}:{self.line}", self.line_text, self.change)
+        """How tools/explained_mutants.txt names it. With the position and the text of
+        the line, an entry stops matching (and the mutant shows up again) if the code moves."""
+        return (self.where(), self.line_text, self.change)
 
     def apply(self, src):
         return src[: self.start] + self.new + src[self.end:]
@@ -178,8 +182,9 @@ def make_mutants(target, path):
 
     def add(start, end, new, change):
         line = src.count("\n", 0, start) + 1
+        col = start - src.rfind("\n", 0, start)
         text = src.splitlines()[line - 1].strip()
-        found.append(Mutant(target, path, line, text, change, start, end, new))
+        found.append(Mutant(target, path, line, col, text, change, start, end, new))
 
     for m in OPERATOR_RE.finditer(mask):
         for new in OPERATORS.get(m.group(), []):
@@ -283,7 +288,7 @@ def main():
     mutants = [mu for name in names for mu in make_mutants(name, TARGETS[name][0])]
     if args.list:
         for mu in mutants:
-            print(f"{mu.file}:{mu.line}: {mu.change}: {mu.line_text}")
+            print(f"{mu.where()}: {mu.change}: {mu.line_text}")
         print(f"{len(mutants)} mutants")
         return 0
 
@@ -321,7 +326,7 @@ def main():
                     mu.status = "explained"
                 done += 1
                 if mu.status in ("survived", "explained"):
-                    print(f"[{done}/{len(mutants)}] {mu.status}: {mu.file}:{mu.line}: {mu.change}: {mu.line_text}")
+                    print(f"[{done}/{len(mutants)}] {mu.status}: {mu.where()}: {mu.change}: {mu.line_text}")
                 elif done % 50 == 0:
                     print(f"[{done}/{len(mutants)}]", flush=True)
     for w in workers:
@@ -361,7 +366,7 @@ def write_report(path, table, mutants, explained):
             lines += [f"## {title}", ""]
             for mu in group:
                 why = explained.get(mu.key(), "")
-                lines.append(f"- `{mu.file}:{mu.line}` `{mu.line_text}`: {mu.change}" + (f". {why}" if why else ""))
+                lines.append(f"- `{mu.where()}` `{mu.line_text}`: {mu.change}" + (f". {why}" if why else ""))
             lines.append("")
     killers = {}
     for mu in mutants:

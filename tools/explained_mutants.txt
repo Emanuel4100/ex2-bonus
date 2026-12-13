@@ -1,16 +1,36 @@
 # Mutants that survive although nothing is missing from the tests. tools/mutate.py
-# does not count them. Each line: file:line | the line as written | change | why no test can catch it
+# does not count them. Each line: file:line:column | the line as written | change | why no test can catch it
 #
 # Part A: the Ex2 code
-part_a/bus_lines/sort_bus_lines.c:12 | for (int i = 0; i < arr_len - 1; i++) { | < -> <= | Equivalent: one more pass of the outer loop, and its inner loop runs 0 times (j < arr_len - i - 1 = 0).
-part_a/bus_lines/sort_bus_lines.c:12 | for (int i = 0; i < arr_len - 1; i++) { | 1 -> 0 | Equivalent: the same extra pass with an empty inner loop.
-part_a/bus_lines/sort_bus_lines.c:12 | for (int i = 0; i < arr_len - 1; i++) { | - -> + | Equivalent: two extra passes, both with empty inner loops.
-part_a/bus_lines/sort_bus_lines.c:30 | return 0; | 0 -> 1 | Equivalent: the default of get_key. SortType has only DISTANCE, DURATION and FREQUENCY, so this line never runs.
-part_a/bus_lines/sort_bus_lines.c:35 | if (start >= end) { | >= -> > | Equivalent: when start == end the rest of partition runs its loop 0 times, swaps the pivot with itself and returns start, as before.
-part_a/bus_lines/sort_bus_lines.c:41 | for (BusLine *curr = start; curr < end; curr++) { | < -> <= | Equivalent: one more comparison, of the pivot with itself. It is not less than itself, so nothing is swapped.
-part_a/bus_lines/sort_bus_lines.c:52 | if (start >= end) { | >= -> > | Equivalent: when start == end, partition returns start and both recursive calls get an empty range.
-part_a/bus_lines/sort_bus_lines.c:56 | if (pivot > start) { | > -> >= | Equivalent: when pivot == start the extra call gets start > end and returns at once. (It forms the pointer start - 1, which C does not promise to allow, but nothing reads it.)
-part_a/bus_lines/test_bus_lines.c:12 | return 0; | 0 -> 1 | Equivalent: the default of line_field_value, called only with the three sort types.
-part_a/bus_lines/main.c:237 | free(lines); | delete statement | Only when run_tests fails, which needs malloc to fail for a copy right after the same-size malloc for the lines succeeded. A test cannot make that happen.
-part_a/bus_lines/main.c:238 | return EXIT_FAILURE; | delete statement | The same branch: only when run_tests fails.
-part_a/bus_lines/main.c:246 | return EXIT_SUCCESS; | delete statement | Equivalent: reaching the end of main returns 0 (C99 5.1.2.2.3), the same as EXIT_SUCCESS.
+part_a/bus_lines/sort_bus_lines.c:12:21 | for (int i = 0; i < arr_len - 1; i++) { | < -> <= | Equivalent: one more pass of the outer loop, and its inner loop runs 0 times (j < arr_len - i - 1 = 0).
+part_a/bus_lines/sort_bus_lines.c:12:33 | for (int i = 0; i < arr_len - 1; i++) { | 1 -> 0 | Equivalent: the same extra pass with an empty inner loop.
+part_a/bus_lines/sort_bus_lines.c:12:31 | for (int i = 0; i < arr_len - 1; i++) { | - -> + | Equivalent: two extra passes, both with empty inner loops.
+part_a/bus_lines/sort_bus_lines.c:30:12 | return 0; | 0 -> 1 | Equivalent: the default of get_key. SortType has only DISTANCE, DURATION and FREQUENCY, so this line never runs.
+part_a/bus_lines/sort_bus_lines.c:35:13 | if (start >= end) { | >= -> > | Equivalent: when start == end the rest of partition runs its loop 0 times, swaps the pivot with itself and returns start, as before.
+part_a/bus_lines/sort_bus_lines.c:41:36 | for (BusLine *curr = start; curr < end; curr++) { | < -> <= | Equivalent: one more comparison, of the pivot with itself. It is not less than itself, so nothing is swapped.
+part_a/bus_lines/sort_bus_lines.c:52:13 | if (start >= end) { | >= -> > | Equivalent: when start == end, partition returns start and both recursive calls get an empty range.
+part_a/bus_lines/sort_bus_lines.c:56:13 | if (pivot > start) { | > -> >= | Equivalent: when pivot == start the extra call gets start > end and returns at once. (It forms the pointer start - 1, which C does not promise to allow, but nothing reads it.)
+part_a/bus_lines/test_bus_lines.c:12:12 | return 0; | 0 -> 1 | Equivalent: the default of line_field_value, called only with the three sort types.
+part_a/bus_lines/main.c:237:7 | free(lines); | delete statement | Only when run_tests fails, which needs malloc to fail for a copy right after the same-size malloc for the lines succeeded. A test cannot make that happen.
+part_a/bus_lines/main.c:238:7 | return EXIT_FAILURE; | delete statement | The same branch: only when run_tests fails.
+part_a/bus_lines/main.c:246:3 | return EXIT_SUCCESS; | delete statement | Equivalent: reaching the end of main returns 0 (C99 5.1.2.2.3), the same as EXIT_SUCCESS.
+
+# Part C: the route search
+part_c/huji-bus/c/routes.c:33:18 | static Dep deps1[2 * HB_MAX_LEG_ROWS], deps2[2 * HB_MAX_LEG_ROWS]; | 2 -> 3 | Equivalent: a bigger array than needed. Nothing reads past 2 * HB_MAX_LEG_ROWS (the test with the biggest search fills it exactly under AddressSanitizer).
+part_c/huji-bus/c/routes.c:33:46 | static Dep deps1[2 * HB_MAX_LEG_ROWS], deps2[2 * HB_MAX_LEG_ROWS]; | 2 -> 3 | Equivalent: the same for deps2.
+part_c/huji-bus/c/routes.c:112:19 | const int sizes[6][2] = {{n_services, 3}, {n_legs, 2}, {n_rows, 5}, {n_pairs, 6}, {n_direct, 2}, {n_transfers, 4}}; | 6 -> 7 | Equivalent: one more row of zeros in sizes, which the loop (s < 6) never reads.
+part_c/huji-bus/c/routes.c:112:22 | const int sizes[6][2] = {{n_services, 3}, {n_legs, 2}, {n_rows, 5}, {n_pairs, 6}, {n_direct, 2}, {n_transfers, 4}}; | 2 -> 3 | Equivalent: one more column of zeros in sizes, never read.
+part_c/huji-bus/c/routes.c:113:21 | const int *starts[6]; | 6 -> 7 | Equivalent: one more pointer in starts, never set or read.
+part_c/huji-bus/c/routes.c:117:38 | if (count < 0 || count > (n_ints - at) / width) { | - -> + | Equivalent: a looser bound, but every count is >= 0, so a section that does not fit leaves at > n_ints and the check at != n_ints below rejects it before anything is read. The bound is there so that count * width cannot overflow, and (n_ints + at) / width still prevents that.
+part_c/huji-bus/c/routes.c:160:14 | while (i < count && !runs[first[5 * i + 3]]) { | < -> <= | Equivalent: when i reaches count it reads the service of the row after the leg. That is still inside the timetable (a search needs a pair, and the pairs come after the rows), and either way i ends at count or count + 1, which mean the same: no more of today's trips.
+part_c/huji-bus/c/routes.c:163:14 | while (j < count && !(ran_before[first[5 * j + 3]] && first[5 * j] >= 1440)) { | < -> <= | Equivalent: the same for yesterday's trips (j).
+part_c/huji-bus/c/routes.c:186:32 | int mid = lo + (hi - lo) / 2; | 2 -> 3 | Equivalent: binary search is correct with any mid in [lo, hi); a third instead of a half only takes more steps.
+part_c/huji-bus/c/routes.c:217:21 | if (b2[j].dep > best->dep + best->ride) { | > -> >= | Equivalent: it also stops at a bus that leaves exactly when the best one arrives. A ride is >= 0 minutes, so that bus cannot arrive earlier, and only an earlier arrival replaces the best.
+part_c/huji-bus/c/routes.c:218:9 | break; /* a bus that leaves after the best one arrives cannot arrive earlier */ | delete statement | Equivalent: the break only saves time. Every later bus leaves after the best one arrives, so none can arrive earlier.
+part_c/huji-bus/c/routes.c:244:16 | for (int i = 0; i < n; i++) { | 0 -> 1 | Equivalent: options are in departure order and the best one is among them, so options[0] never leaves after the best and is never the next departure.
+part_c/huji-bus/c/routes.c:245:45 | if (options[i].dep > best->dep && (next < 0 || options[i].dep < next)) { | < -> <= | Equivalent: next is -1 or a departure after the best one, so it is never 0.
+part_c/huji-bus/c/routes.c:245:47 | if (options[i].dep > best->dep && (next < 0 || options[i].dep < next)) { | 0 -> 1 | Equivalent: the same; next < 1 and next < 0 agree because next is never 0.
+part_c/huji-bus/c/routes.c:245:67 | if (options[i].dep > best->dep && (next < 0 || options[i].dep < next)) { | < -> <= | Equivalent: replacing next with an equal value changes nothing.
+part_c/huji-bus/c/routes.c:286:5 | return 0; | delete statement | Equivalent: with no route the rest also returns 0. It reads found[0] from an earlier search, which is inside the array, but no route is counted or copied.
+part_c/huji-bus/c/routes.c:292:16 | for (int i = 1; i < n_found; i++) { | 1 -> 0 | Equivalent: compares found[0] with itself.
+part_c/huji-bus/c/routes.c:293:22 | if (found[i].arr < fastest) { | < -> <= | Equivalent: replacing fastest with an equal value changes nothing.
