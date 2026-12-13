@@ -39,10 +39,12 @@ code{font-family:var(--mono);font-size:.92em;color:var(--mint)}
 .answer .big{font:900 40px/1.05 Rubik,sans-serif;color:var(--mint);margin:4px 0}
 .answer .sub{font-size:16px}
 .board{display:flex;flex-direction:column;gap:6px}
-.row{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 12px;border-radius:12px;background:var(--panel2);border:1px solid var(--line);transition:border-color .3s,background .3s}
+.row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 12px;border-radius:12px;background:var(--panel2);border:1px solid var(--line);transition:border-color .3s,background .3s}
 .row.win{border-color:var(--mint);background:#12302C}
 .row.hot{border-color:var(--mag)}
-.badge{height:40px;border-radius:10px;border:1px solid var(--cyan);display:grid;place-items:center;font:700 17px var(--mono);color:var(--cyan)}
+.badges{display:flex;align-items:center;gap:4px}
+.then{font-size:11px;color:var(--muted)}
+.badge{height:40px;min-width:48px;padding:0 6px;border-radius:10px;border:1px solid var(--cyan);display:grid;place-items:center;font:700 17px var(--mono);color:var(--cyan)}
 .row.win .badge{border-color:var(--mint);color:var(--mint)}
 .row .t{font-size:14px;color:var(--muted)}
 .row .t b{color:var(--ink);font-weight:500}
@@ -67,6 +69,23 @@ code{font-family:var(--mono);font-size:.92em;color:var(--mint)}
 .snd{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:transparent;display:grid;place-items:center}
 .snd[aria-pressed=false] svg .w{display:none}
 .snd[aria-pressed=true] svg .x{display:none}
+.wincard{position:absolute;top:84px;inset-inline-start:24px;width:min(440px,calc(100% - 48px));padding:20px 22px 18px;border-radius:20px;background:rgba(14,40,37,.93);border:2px solid var(--mint);box-shadow:0 0 0 1px rgba(96,248,205,.3),0 0 60px rgba(96,248,205,.45),inset 0 0 40px rgba(96,248,205,.08);z-index:3}
+.wincard[hidden]{display:none}
+.wincard.pop{animation:pop .7s cubic-bezier(.2,1.6,.4,1) both}
+@keyframes pop{0%{transform:scale(.3) rotate(-4deg);opacity:0}60%{opacity:1}100%{transform:none}}
+.wk{font-size:14px;letter-spacing:.04em;color:var(--mint);font-weight:700}
+.wl{display:flex;align-items:center;gap:10px;margin:10px 0 6px;flex-wrap:wrap}
+.wl .bb{min-width:84px;height:84px;padding:0 14px;border-radius:18px;border:3px solid var(--mint);display:grid;place-items:center;font:900 52px/1 Rubik,sans-serif;color:var(--mint);text-shadow:0 0 24px rgba(96,248,205,.8);box-shadow:0 0 24px rgba(96,248,205,.4)}
+.wl .then{font-size:18px}
+.wt{display:flex;align-items:baseline;gap:10px}
+.wt b{font:900 64px/1 var(--mono);color:#fff;text-shadow:0 0 30px rgba(96,248,205,.9)}
+.wt span{font-size:16px;color:var(--muted)}
+.ws{margin:12px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px;font-size:15px}
+.ws li{display:grid;grid-template-columns:52px minmax(0,1fr);gap:8px}
+.ws li.nx{color:var(--muted);font-size:13px}
+.ws time{font:700 15px var(--mono);color:var(--mint)}
+.wx{position:absolute;top:10px;inset-inline-end:10px;width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:transparent;color:var(--muted)}
+@media(max-width:600px){.wincard{top:70px;inset-inline-start:12px;width:calc(100% - 24px);padding:14px 16px}.wl .bb{min-width:60px;height:60px;font-size:36px}.wt b{font-size:44px}}
 .fallback{position:absolute;inset:0;display:none;place-items:center;color:var(--muted);padding:24px;text-align:center}
 .drawer{position:fixed;inset-block:0;inset-inline-end:0;width:min(460px,100vw);background:#170716;border-inline-start:1px solid var(--line);transform:translateX(-105%);transition:transform .35s ease;z-index:10;overflow-y:auto;padding:20px;display:flex;flex-direction:column;gap:18px;box-shadow:0 0 40px #000}
 .drawer.open{transform:none}
@@ -123,9 +142,16 @@ pre.code span.on{background:rgba(40,218,215,.16);color:#fff;box-shadow:inset 3px
 <section class="stage" aria-label="הדמיית המיון">
 <div id="scene"></div>
 <div class="fallback" id="fallback">התצוגה הגרפית לא נטענה בדפדפן הזה, אבל החישוב עובד.</div>
+<div class="wincard" id="winCard" hidden aria-live="polite">
+<button class="wx" type="button" id="wcClose" aria-label="סגירה">✕</button>
+<div class="wk">המסלול הכי מהיר</div>
+<div class="wl" id="wcLines"></div>
+<div class="wt"><b id="wcTotal"></b><span>דקות עד היעד</span></div>
+<ol class="ws" id="wcSteps"></ol>
+</div>
 <div class="hud"><div class="msg" id="msg">בחרו מוצא ויעד, ולחצו על "מה הכי מהיר?"</div><div class="cnt" id="cnt"></div></div>
 <div class="ctl">
-<div class="legend"><span><i style="background:#2A1DFB"></i>המתנה לאוטובוס</span><span><i style="background:#28DAD7"></i>נסיעה</span><span><i style="background:#C100C4"></i>pivot</span><span><i style="background:#60F8CD"></i>במקום הסופי</span></div>
+<div class="legend"><span><i style="background:#2A1DFB"></i>המתנה (גם בהחלפה)</span><span><i style="background:#28DAD7"></i>נסיעה</span><span><i style="background:#C100C4"></i>pivot</span><span><i style="background:#60F8CD"></i>במקום הסופי</span></div>
 <div class="speed">
 <button class="snd" type="button" id="snd" aria-pressed="true" aria-label="צלילים"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#F6EEF7" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z"/><path class="w" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/><path class="x" d="M17 9l5 6M22 9l-5 6"/></svg></button>
 <label for="speed">מהירות</label><input type="range" id="speed" min="0.5" max="6" step="0.1" value="3"><button class="ghost" type="button" id="skip">דלג לתוצאה</button></div>
@@ -137,7 +163,7 @@ pre.code span.on{background:rgba(40,218,215,.16);color:#fff;box-shadow:inset 3px
 <div class="dhead"><h2>מה קורה בקוד</h2><button class="ghost" type="button" id="closeBtn">סגירה</button></div>
 <div>
 <h3>מה זה "הכי מהיר"</h3>
-<p>לוקחים את האוטובוסים הבאים שיוצאים מהקמפוס, מסודרים לפי קו כמו בשלט של תחנה, ולכל אחד מחשבים כמה זמן ייקח להגיע ליעד: כמה דקות מחכים לו מהרגע הנוכחי, ועוד זמן הנסיעה שלו. כל אוטובוס הופך למבנה <code>BusLine</code>: הזמן הכולל נכנס ל-<code>duration</code>, המרחק בקילומטרים ל-<code>distance</code>, וכל כמה דקות יוצא הקו ל-<code>frequency</code>. ממיינים את המערך עם quick sort לפי <code>DURATION</code>, ומי שבתא הראשון הוא התשובה. למה לא לסדר אותם מראש לפי זמן יציאה? כי מערך שכבר כמעט ממוין הוא המקרה הגרוע של quick sort עם pivot אחרון: הרקורסיה מגיעה לעומק n ומספר ההשוואות ל-n²/2.</p>
+<p>לוקחים את כל המסלולים מהקמפוס ליעד: קווים ישירים, ומסלולים של שני קווים עם החלפה אחת (כולל הליכה קצרה בין תחנות). כל מסלול מופיע פעם אחת, עם היציאה שמגיעה הכי מוקדם, ומסודר לפי קו כמו בשלט של תחנה. הזמן של מסלול הוא כל מה שקורה מעכשיו ועד היעד: המתנה, נסיעה, ובהחלפה גם הליכה, המתנה ונסיעה שנייה. מסלולים איטיים ביותר מ-20 דקות מהמהיר מסוננים לפני המיון. כל מסלול הופך למבנה <code>BusLine</code>: הזמן הכולל נכנס ל-<code>duration</code>, המרחק בקילומטרים ל-<code>distance</code>, ועוד כמה דקות יוצא הבא באותו מסלול ל-<code>frequency</code>. ממיינים את המערך עם quick sort לפי <code>DURATION</code>, ומי שבתא הראשון הוא התשובה. למה לא לסדר אותם מראש לפי זמן יציאה? כי מערך שכבר כמעט ממוין הוא המקרה הגרוע של quick sort עם pivot אחרון: הרקורסיה מגיעה לעומק n ומספר ההשוואות ל-n²/2.</p>
 </div>
 <div>
 <h3>המערך בזיכרון</h3>

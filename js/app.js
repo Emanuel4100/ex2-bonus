@@ -1,6 +1,6 @@
 // huji-bus app: UI, the 2D laser scene (PixiJS) and the flow of one search.
 import { loadSorter, planQuickSort, SortType } from './engine.js';
-import { upcoming } from './schedule.js';
+import { routeOptions } from './schedule.js';
 
 const CAMPUS = { givat: 'גבעת רם', scopus: 'הר הצופים', ein: 'עין כרם' };
 const KEYS = Object.keys(CAMPUS);
@@ -97,12 +97,17 @@ const fmtYmd = (s) => `${s.slice(6, 8)}.${s.slice(4, 6)}.${s.slice(0, 4)}`;
 
 function candidates() {
   if (!DATA) return [];
-  return upcoming(DATA, st.from, st.to, st.day, depMin()).map((b, i) => ({
-    // BusLine fields: name (a unique label for the memory cell), distance, duration (= wait + ride), frequency.
-    name: `${b.line}#${i}`, distance: b.km, duration: b.total, frequency: b.every,
-    ...b
+  return routeOptions(DATA, st.from, st.to, st.day, depMin()).map((r, i) => ({
+    // BusLine fields: name (the route plus its cell number, so every cell is unique),
+    // distance (km), duration (minutes from now until you arrive, the sort key),
+    // frequency (minutes until the next bus of the same route).
+    name: `${r.label}#${i}`, distance: Math.round(r.km), duration: r.total, frequency: r.every,
+    ...r
   }));
 }
+const routeName = (it) => (it.lines.length > 1 ? `${it.lines[0]} ואז ${it.lines[1]}` : 'קו ' + it.lines[0]);
+const shortName = (it) => it.lines.join('→');
+const badges = (it, cls = 'badge') => it.lines.map((l) => `<span class="${cls}">${esc(l)}</span>`).join('<span class="then">ואז</span>');
 
 /* ---------- panel ---------- */
 function chips(el, key) {
@@ -116,22 +121,43 @@ function renderChips() {
 function renderBoard(done) {
   $('board').innerHTML = st.items.map((it, i) => `
     <div class="row ${done && i === 0 ? 'win' : ''} ${it.hot ? 'hot' : ''}">
-      <div class="badge">${esc(it.line)}</div>
-      <div class="t">יוצא <b>${hhmm(it.dep)}</b> (בעוד ${it.wait}′) · נסיעה ${it.ride}′ · מגיע <b>${hhmm(it.arr)}</b><span class="stop">מ${esc(stopName(it.stop))}</span></div>
+      <div class="badges">${badges(it)}</div>
+      <div class="t">יוצא <b>${hhmm(it.dep)}</b> (בעוד ${it.wait}′) · מגיע <b>${hhmm(it.arr)}</b><span class="stop">${it.kind === 'transfer' ? 'החלפה ב' + esc(stopName(it.via)) : 'מ' + esc(stopName(it.stop))}${it.next !== null ? ' · הבא ' + hhmm(it.next) : ''}</span></div>
       <div class="tot">${it.total}′<small>${done ? (i === 0 ? 'הכי מהיר' : '#' + (i + 1)) : 'סה״כ'}</small></div>
     </div>`).join('') || `<p class="empty">${esc(emptyText())}</p>`;
 }
 function emptyText() {
   if (!DATA) return 'טוען את לוחות הזמנים...';
-  return `אין אוטובוסים מ${CAMPUS[st.from]} ל${CAMPUS[st.to]} בשעתיים הקרובות. בשבת ובלילה אין תחבורה ציבורית. נסו שעה או יום אחרים.`;
+  return `אין אוטובוסים מ${CAMPUS[st.from]} ל${CAMPUS[st.to]} בשעה וחצי הקרובה. בשבת ובלילה אין תחבורה ציבורית. נסו שעה או יום אחרים.`;
 }
 function renderAnswer(show) {
   const a = $('answer');
   a.classList.toggle('on', show && st.items.length > 0);
   if (!show || !st.items.length) return;
   const w = st.items[0];
-  $('ansLine').textContent = 'קו ' + w.line;
-  $('ansSub').textContent = `יוצא ב-${hhmm(w.dep)} (בעוד ${w.wait} דק׳) מהתחנה ${stopName(w.stop)}, ומגיע ל${CAMPUS[st.to]} ב-${hhmm(w.arr)}. ${w.total} דקות בסך הכול.`;
+  $('ansLine').textContent = routeName(w);
+  $('ansSub').textContent = w.kind === 'transfer'
+    ? `יוצא ב-${hhmm(w.dep)} (${w.wait ? `בעוד ${w.wait} דק׳` : 'עכשיו'}) מהתחנה ${stopName(w.stop)}. מחליפים ב${stopName(w.via)} ומגיעים ל${CAMPUS[st.to]} ב-${hhmm(w.arr)}. ${w.total} דקות בסך הכול.`
+    : `יוצא ב-${hhmm(w.dep)} (${w.wait ? `בעוד ${w.wait} דק׳` : 'עכשיו'}) מהתחנה ${stopName(w.stop)}, ומגיע ל${CAMPUS[st.to]} ב-${hhmm(w.arr)}. ${w.total} דקות בסך הכול.`;
+}
+// The big card on the stage with the winning route, step by step.
+function renderWinCard(show) {
+  const card = $('winCard');
+  card.hidden = !(show && st.items.length);
+  card.classList.remove('pop');
+  if (card.hidden) return;
+  const w = st.items[0], step = (t, text) => `<li><time>${hhmm(t)}</time><span>${text}</span></li>`;
+  $('wcLines').innerHTML = badges(w, 'bb');
+  $('wcTotal').textContent = w.total;
+  const steps = [step(w.dep, `עולים על קו ${esc(w.lines[0])} ב${esc(stopName(w.stop))} (${w.wait ? `בעוד ${w.wait} דק׳` : 'עכשיו'})`)];
+  if (w.kind === 'transfer') {
+    const off = w.dep + w.ride1;
+    steps.push(step(off, `יורדים ב${esc(stopName(w.off))}` + (w.walk ? ` והולכים ${w.walk} דק׳ ל${esc(stopName(w.via))}` : '')));
+    steps.push(step(w.dep2, `עולים על קו ${esc(w.lines[1])}`));
+  }
+  steps.push(step(w.arr, `מגיעים ל${CAMPUS[st.to]}`));
+  $('wcSteps').innerHTML = steps.join('') + (w.next !== null ? `<li class="nx"><time>${hhmm(w.next)}</time><span>פספסתם? הבא יוצא בשעה הזאת</span></li>` : '');
+  void card.offsetWidth; card.classList.add('pop');
 }
 function tick() {
   const d = new Date();
@@ -146,10 +172,10 @@ function renderDrawer() {
   $('mem').innerHTML = st.items.map((it, i) => {
     const tags = ['low', 'curr', 'pivot'].filter((p) => view[p] === i).join(' ');
     const cls = view.fixed.has(i) ? 'fx' : (i >= view.s && i <= view.e ? 'seg' : '');
-    return `<div class="cell ${cls}">${addr(i)}<b>${esc(it.line)}</b>${it.total}′<span class="tg">${tags}</span></div>`;
+    return `<div class="cell ${cls}">${addr(i)}<b>${esc(shortName(it))}</b>${it.total}′<span class="tg">${tags}</span></div>`;
   }).join('');
   const rows = [['start', view.s], ['end', view.e], ['low', view.low], ['curr', view.curr], ['pivot', view.pivot]];
-  $('ptab').innerHTML = rows.map(([k, v]) => `<b>${k}</b><span>${v === null ? '—' : addr(v)}</span><span>${v === null ? '' : 'start + ' + v + (st.items[v] ? '  (' + esc(st.items[v].line) + ')' : '')}</span>`).join('');
+  $('ptab').innerHTML = rows.map(([k, v]) => `<b>${k}</b><span>${v === null ? '—' : addr(v)}</span><span>${v === null ? '' : 'start + ' + v + (st.items[v] ? '  (' + esc(shortName(st.items[v])) + ')' : '')}</span>`).join('');
   $('verify').textContent = st.verified === null ? 'עוד לא רץ מיון.' : st.verified ? 'כל partition וכל המיון הסופי תואמים בדיוק לקוד ה-C.' : 'נמצא הבדל בין האנימציה לקוד ה-C!';
   $('verify').className = 'vf ' + (st.verified === false ? 'bad' : '');
 }
@@ -161,10 +187,10 @@ function setDrawer(open) {
 }
 
 function message(ev) {
-  const it = st.items, nm = (i) => 'קו ' + it[i].line, tm = (i) => it[i].total + '′';
+  const it = st.items, nm = (i) => routeName(it[i]), tm = (i) => it[i].total + '′';
   switch (ev.t) {
     case 'call': return `ממיינים את התאים ${ev.s} עד ${ev.e}`;
-    case 'part': return `ה-pivot הוא ${nm(ev.e)} (${tm(ev.e)}). כל אוטובוס שמגיע לפניו יעבור לפניו.`;
+    case 'part': return `ה-pivot הוא ${nm(ev.e)} (${tm(ev.e)}). כל מסלול שמגיע לפניו יעבור לפניו.`;
     case 'cmp': return `${nm(ev.curr)} (${tm(ev.curr)}) מול ה-pivot (${tm(ev.pivot)}): ${ev.less ? 'מגיע קודם, עובר קדימה' : 'לא מגיע קודם, נשאר'}`;
     case 'swap': return ev.a === ev.b ? 'low ו-curr מצביעים על אותו תא, ההחלפה לא מזיזה כלום' : `מחליפים בזיכרון את ${nm(ev.a)} ואת ${nm(ev.b)}`;
     case 'pswap': return `ה-pivot ${nm(ev.b)} נכנס למקום הקבוע שלו, תא ${ev.a}`;
@@ -250,16 +276,27 @@ async function initScene() {
     addrs.forEach((t) => t.destroy()); addrs.length = 0;
     if (L.sw >= 62) for (let i = 0; i < n; i++) { const t = txt(addr(i), 10, C.muted, 'JetBrains Mono, monospace', '400'); t.position.set(slotX(i), L.floorY + 16); floorLayer.addChild(t); addrs.push(t); }
   }
+  // A bar is the route's minutes stacked from the floor up, in the order they happen:
+  // wait (blue), ride (cyan), and for a transfer: wait at the transfer stop (blue), ride again.
   function drawBar(b) {
-    const k = L.maxH / Math.max(1, ...bars.map((x) => x.item.total));
-    const wh = b.item.wait * k, rh = b.item.ride * k, w = L.bw, fixed = b.fixed;
-    const rc = fixed ? C.mint : C.cyan;
-    b.wait.clear().rect(-w / 2, -wh, w, wh).fill({ color: C.blue, alpha: 0.35 }).stroke({ width: 1.5, color: C.blue });
-    b.ride.clear().rect(-w / 2, -wh - rh, w, rh).fill({ color: rc, alpha: fixed ? 0.3 : 0.16 }).stroke({ width: 2, color: rc });
-    b.cap.clear().rect(-w / 2, -wh - rh - 2, w, 3).fill({ color: C.white });
-    b.num.position.set(0, -wh - rh - 36); b.num.style.fill = fixed ? C.mint : C.white;
-    b.sub.position.set(0, -wh - rh - 16); b.sub.text = L.sw >= 92 ? `${b.item.wait}+${b.item.ride}=${b.item.total}′` : `${b.item.total}′`; b.sub.visible = L.sw >= 40;
-    b.top = wh + rh;
+    const it = b.item, k = L.maxH / Math.max(1, ...bars.map((x) => x.item.total)), w = L.bw, fixed = b.fixed;
+    const rc = fixed ? C.mint : C.cyan, two = it.kind === 'transfer';
+    const parts = two ? [['w', it.wait], ['r', it.ride1, 0], ['w', it.xfer], ['r', it.ride2, 1]] : [['w', it.wait], ['r', it.ride1]];
+    b.g.clear(); let y = 0;
+    for (const [kind, mins, li] of parts) {
+      const h = mins * k;
+      if (h <= 0) continue;
+      if (kind === 'w') b.g.rect(-w / 2, -y - h, w, h).fill({ color: C.blue, alpha: 0.35 }).stroke({ width: 1.5, color: C.blue });
+      else b.g.rect(-w / 2, -y - h, w, h).fill({ color: rc, alpha: fixed ? 0.3 : 0.16 }).stroke({ width: 2, color: rc });
+      if (two && kind === 'r') { const t = b.inner[li]; t.position.set(0, -y - h / 2); t.visible = h >= 16 && w >= 22; t.style.fill = rc; }
+      y += h;
+    }
+    b.cap.clear().rect(-w / 2, -y - 2, w, 3).fill({ color: C.white });
+    b.sub.position.set(0, -y - 16); b.sub.text = L.sw >= 92 && !two ? `${it.wait}+${it.ride}=${it.total}′` : `${it.total}′`; b.sub.visible = L.sw >= 40;
+    // Line names read top to bottom in the order you ride them; the second one sits right above its segment.
+    b.num.position.set(0, -y - (two ? 56 : 36)); b.num.style.fill = fixed ? C.mint : C.white;
+    if (b.num2) { b.num2.position.set(0, -y - 36); b.num2.style.fill = fixed ? C.mint : C.cyan; }
+    b.top = y; b.label = two ? 56 : 36;
   }
   function layout() {
     L = metrics(); drawBackdrop();
@@ -274,11 +311,14 @@ async function initScene() {
     seg.clear(); pivotIdx = null; Object.values(tags).forEach((t) => { t.visible = false; });
     n = items.length;
     bars = items.map((it) => {
-      const c = new PIXI.Container(), wait = new PIXI.Graphics(), ride = new PIXI.Graphics(), cap = new PIXI.Graphics();
-      const num = txt(it.line, n > 8 ? 17 : 20, C.white, 'Rubik, sans-serif', '900');
-      const sub = txt(`${it.wait}+${it.ride}=${it.total}′`, 11, C.muted, 'JetBrains Mono, monospace', '400');
-      c.addChild(wait, ride, cap, num, sub); barLayer.addChild(c);
-      return { c, wait, ride, cap, num, sub, item: it, fixed: false, top: 0 };
+      const c = new PIXI.Container(), g = new PIXI.Graphics(), cap = new PIXI.Graphics(), size = n > 8 ? 16 : 20;
+      // Each line name is its own text, so Hebrew letters in names like 19א never get reordered.
+      const num = txt(it.lines[0], size, C.white, 'Rubik, sans-serif', '900');
+      const num2 = it.lines[1] ? txt(it.lines[1], size, C.cyan, 'Rubik, sans-serif', '900') : null;
+      const inner = it.lines.map((l) => txt(l, 11, C.cyan, 'Rubik, sans-serif', '700'));
+      const sub = txt(`${it.total}′`, 11, C.muted, 'JetBrains Mono, monospace', '400');
+      c.addChild(g, ...(it.lines[1] ? inner : []), cap, num, sub, ...(num2 ? [num2] : [])); barLayer.addChild(c);
+      return { c, g, cap, num, num2, inner, sub, item: it, fixed: false, top: 0, label: 36 };
     });
     layout();
   }
@@ -366,7 +406,7 @@ async function initScene() {
     sparks(b.c.x, L.floorY - b.top, C.mint);
   }
   function drawBeam(p) {
-    const b = bars[0], x = b.c.x, y0 = L.floorY - b.top - 44, h = (y0 + 10) * p;
+    const b = bars[0], x = b.c.x, y0 = L.floorY - b.top - b.label - 8, h = (y0 + 10) * p;
     beam.clear().rect(x - 9, y0 - h, 18, h).fill({ color: C.mint, alpha: 0.18 }).rect(x - 2.5, y0 - h, 5, h).fill({ color: C.white, alpha: 0.95 });
   }
   // real-time tween for the celebration: it does not follow the speed slider
@@ -379,7 +419,7 @@ async function initScene() {
   function placeCrown() {
     if (!crown || !bars[0]) return;
     const half = crown.baseW / 2 + 14;
-    crown.position.set(Math.min(Math.max(bars[0].c.x, half), L.W - half), Math.max(42, L.floorY - bars[0].top - 92));
+    crown.position.set(Math.min(Math.max(bars[0].c.x, half), L.W - half), Math.max(42, L.floorY - bars[0].top - bars[0].label - 56));
   }
   function ring(x, y, color, to, dur, width = 4) {
     const r = new PIXI.Graphics().circle(0, 0, 20).stroke({ width, color });
@@ -495,12 +535,12 @@ function refresh() {
   st.items = candidates();
   st.verified = null;
   Object.assign(view, { s: 0, e: Math.max(0, st.items.length - 1), low: null, curr: null, pivot: null, line: -1, fixed: new Set() });
-  renderChips(); renderBoard(false); renderAnswer(false); renderDrawer(); tick();
+  renderChips(); renderBoard(false); renderAnswer(false); renderWinCard(false); renderDrawer(); tick();
   $('cnt').textContent = '';
   $('go').disabled = !st.items.length;
   $('msg').textContent = !DATA ? 'טוען את לוחות הזמנים...' : st.items.length
-    ? `${st.items.length} האוטובוסים הבאים מ${CAMPUS[st.from]} ל${CAMPUS[st.to]}, מסודרים לפי קו. כל עמוד הוא המתנה ועוד נסיעה.`
-    : 'אין אוטובוסים בשעתיים הקרובות.';
+    ? `${st.items.length} מסלולים מ${CAMPUS[st.from]} ל${CAMPUS[st.to]}, ישירים ועם החלפה, מסודרים לפי קו. כל עמוד הוא המתנה ונסיעה, ובמסלול עם החלפה גם המתנה ונסיעה שנייה.`
+    : 'אין אוטובוסים בשעה וחצי הקרובה.';
   if (S) S.build(st.items);
 }
 async function run() {
@@ -527,7 +567,7 @@ async function run() {
   }
   st.verified = plan.ok;
   st.items.forEach((x) => { x.hot = false; });
-  renderBoard(true); renderAnswer(true); renderDrawer();
+  renderBoard(true); renderAnswer(true); renderWinCard(true); renderDrawer();
   st.running = false; $('go').disabled = false;
 }
 
@@ -537,6 +577,7 @@ $('time').addEventListener('change', (e) => { if (st.running) return; const [h, 
 $('date').addEventListener('change', (e) => { if (st.running || !e.target.value) return; const [y, mo, d] = e.target.value.split('-').map(Number); st.day = new Date(y, mo - 1, d); refresh(); });
 $('nowBtn').addEventListener('click', () => { if (st.running) return; st.custom = null; st.day = today(); $('time').value = hhmm(nowMin()); $('date').value = isoDay(st.day); refresh(); });
 $('go').addEventListener('click', run);
+$('wcClose').addEventListener('click', () => { $('winCard').hidden = true; });
 $('skip').addEventListener('click', () => { st.skip = true; });
 $('speed').addEventListener('input', (e) => { st.speed = Number(e.target.value); });
 $('snd').addEventListener('click', () => { sfx.on = !sfx.on; sfx.init(); $('snd').setAttribute('aria-pressed', String(sfx.on)); });

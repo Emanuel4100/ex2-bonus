@@ -121,10 +121,27 @@ def test_hebrew_names_survive(wasm):
 def test_extracted_data_is_sane():
     data = json.loads((ROOT / "data" / "trips.json").read_text(encoding="utf-8"))
     assert set(data["campuses"]) == {"givat", "scopus", "ein"}
-    assert len(data["trips"]) == 6  # every ordered pair of campuses has direct buses
-    for pair, trips in data["trips"].items():
+    assert len(data["direct"]) == 6  # every ordered pair of campuses has direct buses
+    for pair, trips in data["direct"].items():
         a, b = pair.split(">")
         assert a != b and trips
         for line, dep, ride, km, svc, stop in trips:
             assert line and 0 <= dep < 30 * 60 and 0 < ride <= 120 and km >= 0
             assert 0 <= svc < len(data["services"]) and 0 <= stop < len(data["stops"])
+
+
+def test_transfer_routes_are_sane():
+    data = json.loads((ROOT / "data" / "trips.json").read_text(encoding="utf-8"))
+    assert set(data["transfers"]) == set(data["direct"])
+    for pair, routes in data["transfers"].items():
+        assert routes, pair
+        seen = set()
+        for l1, l2, s1, s2, walk, leg1, leg2 in routes:
+            assert l1 != l2 and (l1, l2) not in seen  # every pair of lines once
+            seen.add((l1, l2))
+            assert 0 <= s1 < len(data["stops"]) and 0 <= s2 < len(data["stops"])
+            assert 0 <= walk <= 4 and (walk == 0) == (s1 == s2)  # at most 250 m on foot
+            for dep, ride, km, svc, stop in data["legs"][leg1]:
+                assert ride >= 3 and 0 <= svc < len(data["services"]) and 0 <= stop < len(data["stops"])
+            for dep, ride, km, svc, stop in data["legs"][leg2]:
+                assert ride >= 3 and stop == -1

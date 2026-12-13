@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { loadSorter, planQuickSort, replayPartition, nameBytes, SortType } from '../js/engine.js';
-import { upcoming, activeServices } from '../js/schedule.js';
+import { routeOptions, activeServices, HORIZON_MIN, SLACK_MIN, MAX_ROUTES, MIN_TRANSFER_MIN, MAX_TRANSFER_WAIT } from '../js/schedule.js';
 
 const wasm = readFileSync(new URL('../wasm/sort.wasm', import.meta.url));
 const data = JSON.parse(readFileSync(new URL('../data/trips.json', import.meta.url), 'utf8'));
@@ -39,20 +39,100 @@ test('names are cut to 20 bytes without breaking Hebrew letters', () => {
   assert.doesNotThrow(() => new TextDecoder('utf-8', { fatal: true }).decode(long));
 });
 
-test('upcoming buses on a weekday morning', () => {
-  const monday = new Date(2026, 11, 14);
-  const buses = upcoming(data, 'givat', 'scopus', monday, 8 * 60);
-  assert.ok(buses.length > 3 && buses.length <= 12);
-  for (const b of buses) {
-    assert.ok(b.wait >= 0 && b.wait <= 120);
-    assert.equal(b.total, b.wait + b.ride);
+const monday = new Date(2026, 11, 14), friday = new Date(2026, 11, 18), saturday = new Date(2026, 11, 19);
+const CAMPUSES = ['givat', 'scopus', 'ein'];
+const PAIRS = CAMPUSES.flatMap((a) => CAMPUSES.filter((b) => b !== a).map((b) => [a, b]));
+
+test('every route shows up once, and its minutes add up', () => {
+  for (const [from, to] of PAIRS) {
+    for (const now of [7 * 60, 8 * 60 + 7, 13 * 60, 18 * 60 + 30, 22 * 60]) {
+      const routes = routeOptions(data, from, to, monday, now);
+      assert.ok(routes.length <= MAX_ROUTES);
+      assert.equal(new Set(routes.map((r) => r.label)).size, routes.length);
+      for (const r of routes) {
+        assert.ok(r.wait >= 0 && r.wait <= HORIZON_MIN);
+        assert.equal(r.total, r.arr - now);
+        assert.equal(r.total, r.wait + r.ride1 + r.xfer + r.ride2);
+        assert.ok(r.next === null || r.next > r.dep);
+        if (r.kind === 'transfer') {
+          // you can only catch bus 2 after getting off bus 1, walking, and the minimum transfer time
+          assert.ok(r.dep2 >= r.dep + r.ride1 + r.walk + MIN_TRANSFER_MIN);
+          assert.ok(r.xfer <= r.walk + MIN_TRANSFER_MIN + MAX_TRANSFER_WAIT);
+        } else assert.equal(r.xfer, 0);
+      }
+      if (routes.length) {
+        const fastest = Math.min(...routes.map((r) => r.arr));
+        assert.ok(routes.every((r) => r.arr <= fastest + SLACK_MIN));
+      }
+    }
   }
-  // grouped by line, so not already sorted by arrival
-  const totals = buses.map((b) => b.total);
+});
+
+// A slow and obvious version of the same search, straight from the raw rows.
+function naiveBest(rowsByLeg, day, now, walk) {
+  const yesterday = new Date(day); yesterday.setDate(day.getDate() - 1);
+  const runs = activeServices(data, day), prev = activeServices(data, yesterday);
+  const expand = (rows) => rows.flatMap((r) => [runs[r[3]] ? r[0] : null, prev[r[3]] && r[0] >= 1440 ? r[0] - 1440 : null]
+    .filter((d) => d !== null).map((dep) => ({ dep, ride: r[1] })));
+  const [first, second] = rowsByLeg.map(expand);
+  let best = Infinity;
+  for (const a of first) {
+    if (a.dep < now || a.dep > now + HORIZON_MIN) continue;
+    if (!second) { best = Math.min(best, a.dep + a.ride); continue; }
+    const ready = a.dep + a.ride + walk + MIN_TRANSFER_MIN;
+    for (const b of second) if (b.dep >= ready && b.dep <= ready + MAX_TRANSFER_WAIT) best = Math.min(best, b.dep + b.ride);
+  }
+  return best;
+}
+
+test('each route arrives as early as a brute-force search says it can', () => {
+  for (const [from, to] of PAIRS) {
+    for (const [day, now] of [[monday, 8 * 60], [monday, 17 * 60 + 15], [friday, 12 * 60], [saturday, 20 * 60 + 30]]) {
+      const routes = routeOptions(data, from, to, day, now);
+      const byLabel = new Map(routes.map((r) => [r.label, r]));
+      const candidates = [];
+      const direct = new Map();
+      for (const row of data.direct[`${from}>${to}`]) {
+        if (!direct.has(row[0])) direct.set(row[0], []);
+        direct.get(row[0]).push([row[1], row[2], row[3], row[4]]);
+      }
+      for (const [line, rows] of direct) candidates.push([line, naiveBest([rows], day, now, 0)]);
+      for (const [l1, l2, , , walk, a, b] of data.transfers[`${from}>${to}`]) {
+        candidates.push([`${l1}>${l2}`, naiveBest([data.legs[a], data.legs[b]], day, now, walk)]);
+      }
+      const reachable = candidates.filter(([, arr]) => arr < Infinity);
+      if (!reachable.length) { assert.equal(routes.length, 0); continue; }
+      const fastest = Math.min(...reachable.map(([, arr]) => arr));
+      assert.equal(Math.min(...routes.map((r) => r.arr)), fastest);
+      // A route that was filtered out must arrive later than every route that was kept
+      // (the margin starts at SLACK_MIN and only gets tighter when there are too many routes).
+      const latestKept = Math.max(...routes.map((r) => r.arr));
+      for (const [label, arr] of reachable) {
+        if (byLabel.has(label)) assert.equal(byLabel.get(label).arr, arr, label);
+        else assert.ok(arr > latestKept || routes.length === MAX_ROUTES, label);
+      }
+    }
+  }
+});
+
+test('a transfer can beat the direct bus, and works when there is no direct bus', () => {
+  const morning = routeOptions(data, 'givat', 'ein', monday, 8 * 60);
+  const direct = morning.filter((r) => r.kind === 'direct'), transfer = morning.filter((r) => r.kind === 'transfer');
+  assert.ok(direct.length >= 1 && transfer.length >= 1);
+  assert.ok(Math.min(...transfer.map((r) => r.total)) < Math.min(...direct.map((r) => r.total)));
+  const night = routeOptions(data, 'givat', 'ein', monday, 21 * 60);
+  assert.ok(night.length > 0 && night.every((r) => r.kind === 'transfer'));
+});
+
+test('the list is ordered like a bus stop timetable, not by arrival', () => {
+  const routes = routeOptions(data, 'givat', 'ein', monday, 8 * 60);
+  assert.ok(routes.length > 5);
+  const totals = routes.map((r) => r.total);
   assert.notDeepEqual(totals, [...totals].sort((a, b) => a - b));
+  const firstTransfer = routes.findIndex((r) => r.kind === 'transfer');
+  assert.ok(routes.slice(0, firstTransfer).every((r) => r.kind === 'direct'));
 });
 
 test('no buses on Shabbat noon', () => {
-  const saturday = new Date(2026, 11, 19);
-  assert.ok(!activeServices(data, saturday).some(Boolean) || upcoming(data, 'givat', 'scopus', saturday, 12 * 60).length === 0);
+  for (const [from, to] of PAIRS) assert.equal(routeOptions(data, from, to, saturday, 12 * 60).length, 0);
 });
